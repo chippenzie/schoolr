@@ -1,0 +1,125 @@
+// Run with: node --test
+const { test } = require('node:test');
+const assert = require('node:assert');
+const { School, SIGHT } = require('../sim.js');
+
+// Average agreement in heading between each fish and its neighbours: 0 random, 1 identical.
+function localOrder(s) {
+  let total = 0, n = 0;
+  for (let i = 0; i < s.count; i += 5) {
+    let hx = 0, hy = 0, k = 0;
+    for (let j = 0; j < s.count; j++) {
+      let dx = Math.abs(s.x[j] - s.x[i]), dy = Math.abs(s.y[j] - s.y[i]);
+      dx = Math.min(dx, s.width - dx); dy = Math.min(dy, s.height - dy);
+      if (dx * dx + dy * dy > SIGHT * SIGHT) continue;
+      const v = Math.hypot(s.vx[j], s.vy[j]);
+      hx += s.vx[j] / v; hy += s.vy[j] / v; k++;
+    }
+    if (k > 3) { total += Math.hypot(hx, hy) / k; n++; }
+  }
+  return { order: total / n, inSchool: n / Math.ceil(s.count / 5) };
+}
+function fill(s, n) { for (let i = 0; i < n; i++) s.add(Math.random() * s.width, Math.random() * s.height); }
+
+for (const groups of [1, 4]) test(`scattered fish form aligned schools (groups=${groups})`, () => {
+  // Averaged, because a single run can end while two schools are merging.
+  const runs = 4;
+  let before = 0, order = 0, inSchool = 0;
+  for (let r = 0; r < runs; r++) {
+    const s = new School(2000, 1200, 1500);
+    s.groups = groups;
+    fill(s, 1500);
+    before += localOrder(s).order / runs;
+    for (let i = 0; i < 60 * 20; i++) s.step(1 / 60);
+    const after = localOrder(s);
+    order += after.order / runs; inSchool += after.inSchool / runs;
+  }
+  console.log('alignment before', before.toFixed(2), 'after', order.toFixed(2));
+  assert.ok(before < 0.6);
+  assert.ok(order > 0.88);
+  assert.ok(inSchool > 0.85);
+});
+
+test('fish stay finite, in bounds, and are never lost', () => {
+  const s = new School(1000, 700, 5000);
+  for (let i = 0; i < 5000; i++) s.add(500, 350); // worst case: all in one spot
+  const seeds = Float32Array.from(s.seed).sort();
+  for (let i = 0; i < 600; i++) s.step(1 / 30);
+  assert.deepStrictEqual(Float32Array.from(s.seed).sort(), seeds);
+  for (let i = 0; i < s.count; i++) {
+    assert.ok(s.x[i] >= 0 && s.x[i] <= s.width && s.y[i] >= 0 && s.y[i] <= s.height);
+  }
+});
+
+test('a lone fish swims, and capacity is respected', () => {
+  const s = new School(1000, 700, 1);
+  assert.ok(s.add(-5, 710));
+  assert.ok(!s.add(1, 1));
+  const x = s.x[0], y = s.y[0];
+  for (let i = 0; i < 60; i++) s.step(1 / 60);
+  assert.ok(Math.hypot(s.x[0] - x, s.y[0] - y) > 20);
+});
+
+function speeds(s) {
+  return Array.from({ length: s.count }, (_, i) => Math.hypot(s.vx[i], s.vy[i]) / s.tuning.cruise).sort((a, b) => a - b);
+}
+
+test('stragglers burst to catch a bigger school, then settle to a slower pace', () => {
+  let caught = 0;
+  for (let run = 0; run < 10; run++) {
+    const s = new School(3000, 2000, 206);
+    for (let i = 0; i < 200; i++) s.add(1500 + Math.random() * 120, 1000 + Math.random() * 120, 0);
+    for (let i = 0; i < 6; i++) s.add(1310 + Math.random() * 25, 1050 + Math.random() * 25, 0);
+    const tags = new Set(s.seed.slice(200, 206));
+    let top = 0;
+    for (let k = 0; k < 60 * 10; k++) {
+      s.step(1 / 60);
+      for (let i = 0; i < s.count; i++) if (tags.has(s.seed[i])) top = Math.max(top, Math.hypot(s.vx[i], s.vy[i]));
+    }
+    assert.ok(top > 2 * s.tuning.cruise, `burst reached ${top}`);
+    let joined = 0;
+    for (let i = 0; i < s.count; i++) {
+      if (!tags.has(s.seed[i])) continue;
+      let near = 0;
+      for (let j = 0; j < s.count; j++) if (Math.hypot(s.x[j] - s.x[i], s.y[j] - s.y[i]) < SIGHT) near++;
+      if (near > 10) joined++;
+    }
+    if (joined === 6) caught++;
+    const sp = speeds(s);
+    assert.ok(sp[sp.length >> 1] < 1, `settled median ${sp[sp.length >> 1]}`);
+  }
+  console.log('groups that fully caught up:', caught, '/ 10');
+  assert.ok(caught >= 8);
+});
+
+test('bursts are short and rare in an established ocean', () => {
+  const s = new School(2000, 1200, 2000);
+  fill(s, 2000);
+  for (let i = 0; i < 60 * 30; i++) s.step(1 / 60);
+  const sp = speeds(s), at = q => sp[Math.floor(q * (sp.length - 1))].toFixed(2);
+  console.log('speed x cruise: min', at(0), 'p10', at(.1), 'median', at(.5), 'p90', at(.9), 'max', at(1));
+  assert.ok(sp.filter(v => v > 1.6).length < s.count * 0.15);
+  assert.ok(at(0.1) < 0.8);
+});
+
+test('a travelling school is longer than it is wide', () => {
+  let ratio = 0;
+  const runs = 6;
+  for (let r = 0; r < runs; r++) {
+    const s = new School(3000, 2000, 150);
+    for (let i = 0; i < 150; i++) s.add(1500 + Math.random() * 130, 1000 + Math.random() * 130, 0);
+    for (let i = 0; i < 60 * 15; i++) s.step(1 / 60);
+    // Offsets are taken from fish 0 so a school crossing the wrap still measures correctly.
+    const near = (d, size) => d - size * Math.round(d / size);
+    const pts = Array.from({ length: s.count }, (_, i) => [near(s.x[i] - s.x[0], s.width), near(s.y[i] - s.y[0], s.height)]);
+    const mean = a => a.reduce((p, q) => p + q, 0) / a.length;
+    const cx = mean(pts.map(p => p[0])), cy = mean(pts.map(p => p[1]));
+    let hx = mean([...s.vx]), hy = mean([...s.vy]);
+    const h = Math.hypot(hx, hy); hx /= h; hy /= h;
+    const long = mean(pts.map(([x, y]) => ((x - cx) * hx + (y - cy) * hy) ** 2));
+    const wide = mean(pts.map(([x, y]) => ((x - cx) * hy - (y - cy) * hx) ** 2));
+    ratio += Math.log(Math.sqrt(long / wide)) / runs;
+  }
+  console.log('length / width', Math.exp(ratio).toFixed(2));
+  assert.ok(ratio > 0);
+});
