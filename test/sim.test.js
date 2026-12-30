@@ -123,3 +123,29 @@ test('a travelling school is longer than it is wide', () => {
   console.log('length / width', Math.exp(ratio).toFixed(2));
   assert.ok(ratio > 0);
 });
+
+test('two schools meeting head-on merge instead of passing through', () => {
+  const near = (d, size) => d - size * Math.round(d / size);
+  const runs = 8;
+  let merged = 0;
+  for (let r = 0; r < runs; r++) {
+    const s = new School(3000, 3000, 300);
+    s.time = r * 60; // different currents each run
+    for (const side of [-1, 1]) for (let i = 0; i < 150; i++) {
+      s.add(1500 + side * 200 + Math.random() * 120 - 60, 1500 + Math.random() * 120 - 60, side < 0 ? 0 : Math.PI);
+    }
+    for (let i = 0; i < 60 * 20; i++) s.step(1 / 60);
+    // Flood fill outward from one fish: a single school reaches nearly all of them.
+    const seen = new Set([0]), queue = [0];
+    while (queue.length) {
+      const i = queue.pop();
+      for (let j = 0; j < s.count; j++) {
+        if (seen.has(j)) continue;
+        if (Math.hypot(near(s.x[i] - s.x[j], s.width), near(s.y[i] - s.y[j], s.height)) < 30) { seen.add(j); queue.push(j); }
+      }
+    }
+    if (seen.size > 270) merged++;
+  }
+  console.log('head-on meetings that merged:', merged, '/', runs);
+  assert.ok(merged >= 6);
+});

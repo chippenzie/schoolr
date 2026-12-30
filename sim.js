@@ -15,6 +15,14 @@
     alignment: 2.6,   // match neighbours' velocity
     cohesion: 170,    // move toward neighbours' centre
     stretch: 0.6,     // 0 = round schools, toward 1 = long ones
+    gather: 120,      // pull toward the wider area's fish, so nearby schools merge
+    follow: 1.5,      // match the wider area's heading
+    lure: 160,        // pull of a whole school toward the nearest other school
+    regroup: 0.4,     // hurry when that school is ahead, wait when it is behind
+    lureRange: 450,   // how wide a gap schools will close
+    fullSize: 1500,   // schools don't seek to grow past this, and bigger ones drift apart
+    settle: 2,        // turn this much harder when neighbours disagree on direction
+    brake: 0.5,       // and slow by up to this share, rather than pass through
     current: 0.22,    // slow drifting currents that keep schools turning
     wander: 45,       // individual restlessness
     maxAccel: 320,
@@ -36,6 +44,8 @@
   // pace:   speed the fish wants right now, as a multiple of cruise
   // energy: 0..1 is recovering (1 = rested); 1..2 is bursting, running down to 1
   const FIELDS = ['x', 'y', 'vx', 'vy', 'ax', 'ay', 'seed', 'pace', 'energy'];
+  const SCHOOL_MIN = 20;   // fish needed to count as a school
+  const SURVEY_EVERY = 6;  // steps between looks at which schools exist
   const TAU = Math.PI * 2;
 
   class School {
@@ -60,6 +70,14 @@
       this.cursor = new Uint32Array(this.cols * this.rows);
       this.blockCols = Math.ceil(this.cols / BLOCK);
       this.blockRows = Math.ceil(this.rows / BLOCK);
+      const cells = this.cols * this.rows;
+      this.schoolOf = new Int32Array(cells); // which school each cell belongs to, -1 for none
+      this.queue = new Int32Array(cells);
+      this.queueX = new Int32Array(cells);
+      this.queueY = new Int32Array(cells);
+      this.lureX = new Float32Array(cells);  // direction from each cell's school to the next one
+      this.lureY = new Float32Array(cells);
+      this.bond = new Float32Array(cells).fill(1); // 1 = keen to stay together, 0 = school is full
       // Per block: number of fish, then their mean x, y, vx, vy.
       this.blocks = new Float64Array(this.blockCols * this.blockRows * 5);
     }
@@ -88,6 +106,7 @@
       if (!this.count) return;
       this.sortIntoCells();
       this.surveyBlocks();
+      if (this.tick % SURVEY_EVERY === 0) this.pairSchools();
       this.steer(dt);
       this.move(dt);
     }
@@ -133,6 +152,80 @@
       }
     }
 
+    // A school is a patch of touching occupied cells. Find them all, then point each one at
+    // its nearest neighbour.
+    pairSchools() {
+      const { x, y, cellStart, cols, rows, width, height, schoolOf, queue, queueX, queueY, lureX, lureY, bond } = this;
+      const { lureRange, fullSize } = this.tuning;
+      const schools = [];
+      schoolOf.fill(-1);
+      for (let start = 0; start < schoolOf.length; start++) {
+        if (schoolOf[start] >= 0 || cellStart[start] === cellStart[start + 1]) continue;
+        const id = schools.length;
+        let head = 0, tail = 0, n = 0, sx = 0, sy = 0, sq = 0;
+        schoolOf[start] = id;
+        queue[tail] = start; queueX[tail] = start % cols; queueY[tail++] = (start / cols) | 0;
+        while (head < tail) {
+          // gx, gy may run past the edge, so a school lying across the wrap stays in one piece.
+          const c = queue[head], gx = queueX[head], gy = queueY[head++];
+          const shiftX = (gx - c % cols) * SIGHT, shiftY = (gy - ((c / cols) | 0)) * SIGHT;
+          for (let i = cellStart[c]; i < cellStart[c + 1]; i++) {
+            const px = x[i] + shiftX, py = y[i] + shiftY;
+            n++; sx += px; sy += py; sq += px * px + py * py;
+          }
+          for (let ny = gy - 1; ny <= gy + 1; ny++) for (let nx = gx - 1; nx <= gx + 1; nx++) {
+            const nc = (((ny % rows) + rows) % rows) * cols + ((nx % cols) + cols) % cols;
+            if (schoolOf[nc] >= 0 || cellStart[nc] === cellStart[nc + 1]) continue;
+            schoolOf[nc] = id;
+            queue[tail] = nc; queueX[tail] = nx; queueY[tail++] = ny;
+          }
+        }
+        const cx = sx / n, cy = sy / n;
+        schools.push({ n, cx, cy, radius: Math.sqrt(2 * Math.max(0, sq / n - cx * cx - cy * cy)), dx: 0, dy: 0 });
+      }
+
+      const big = schools.filter(s => s.n >= SCHOOL_MIN);
+      for (const a of big) {
+        let nearest = lureRange;
+        for (const b of big) {
+          if (a === b || a.n + b.n > fullSize) continue;
+          let dx = b.cx - a.cx, dy = b.cy - a.cy;
+          dx -= width * Math.round(dx / width); dy -= height * Math.round(dy / height);
+          const d = Math.sqrt(dx * dx + dy * dy) || 1, gap = d - a.radius - b.radius;
+          if (gap < nearest) { nearest = gap; a.dx = dx / d; a.dy = dy / d; }
+        }
+      }
+      for (let c = 0; c < schoolOf.length; c++) {
+        const s = schools[schoolOf[c]];
+        lureX[c] = s ? s.dx : 0;
+        lureY[c] = s ? s.dy : 0;
+        bond[c] = s && s.n > fullSize ? 0 : 1;
+      }
+    }
+
+    // What a fish here senses of the wider area: the way to its centre of mass, and the
+    // average velocity. Nearer blocks count more, fading to nothing at the edge of view.
+    senseArea(cx, cy, out) {
+      const { blocks, blockCols, blockRows, width, height } = this;
+      const px = (cx + 0.5) * SIGHT, py = (cy + 0.5) * SIGHT;
+      const bx = (cx / BLOCK) | 0, by = (cy / BLOCK) | 0, range = BLOCK * SIGHT * 1.6;
+      let total = 0, mx = 0, my = 0, mvx = 0, mvy = 0;
+      for (let j = by - 1; j <= by + 1; j++) for (let i = bx - 1; i <= bx + 1; i++) {
+        const b = (((j + blockRows) % blockRows) * blockCols + (i + blockCols) % blockCols) * 5;
+        if (!blocks[b]) continue;
+        let dx = blocks[b + 1] - px, dy = blocks[b + 2] - py;
+        dx -= width * Math.round(dx / width); dy -= height * Math.round(dy / height);
+        const fade = 1 - (dx * dx + dy * dy) / (range * range);
+        if (fade <= 0) continue;
+        const w = blocks[b] * fade;
+        total += w; mx += dx * w; my += dy * w;
+        mvx += blocks[b + 3] * w; mvy += blocks[b + 4] * w;
+      }
+      const inv = total ? 1 / total : 0;
+      out[0] = mx * inv / range; out[1] = my * inv / range;
+      out[2] = mvx * inv; out[3] = mvy * inv;
+    }
+
     // The most attractive school around a cell: big and close. Returns how many fish it
     // has, and puts the direction to where it is heading in this.aimX, this.aimY.
     findSchool(cx, cy) {
@@ -168,6 +261,7 @@
       const alignment = T.alignment + T.separation / T.space * dt * (groups - 1) / 2;
       // The nine cells around the current one, and the offset to apply when wrapping.
       const from = new Int32Array(9), to = new Int32Array(9), stride = new Int32Array(9);
+      const area = new Float64Array(4);
       const ox = new Float64Array(9), oy = new Float64Array(9);
 
       for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
@@ -193,12 +287,21 @@
         const fx = Math.cos(flow), fy = Math.sin(flow);
         // Lively and lazy patches of ocean drift about, so whole schools change pace together.
         const mood = 0.25 * Math.sin(2 * u + v + time * 0.21) * Math.sin(u - 2 * v - time * 0.17);
+        // Shared heading: where the wider area is going. When schools meet head-on that
+        // averages out to nothing, and the current, which both feel, breaks the tie.
+        this.senseArea(cx, cy, area);
+        const lureX = this.lureX[c], lureY = this.lureY[c];
+        const gather = T.gather * this.bond[c], follow = T.follow * this.bond[c];
+        const pullX = area[0] * gather + lureX * T.lure, pullY = area[1] * gather + lureY * T.lure;
+        let hx = area[2] / T.cruise + 0.3 * fx, hy = area[3] / T.cruise + 0.3 * fy;
+        const hl = Math.sqrt(hx * hx + hy * hy) || 1;
+        hx /= hl; hy /= hl;
         let schoolSize = -1, aimX = 0, aimY = 0; // looked up only if a fish here needs it
 
         for (let i = first; i < last; i++) {
           if (groups > 1 && ((seed[i] * 4096) | 0) % groups !== turn) continue;
           const px = x[i], py = y[i], pvx = vx[i], pvy = vy[i];
-          let sx = 0, sy = 0, mx = 0, my = 0, mvx = 0, mvy = 0, near = 0;
+          let sx = 0, sy = 0, mx = 0, my = 0, mvx = 0, mvy = 0, mv2 = 0, near = 0;
 
           for (let q = 0; q < k; q++) {
             const s = stride[q], dox = ox[q] - px, doy = oy[q] - py, end = to[q];
@@ -207,7 +310,9 @@
               if (d2 >= sight2 || j === i) continue;
               near += s;
               mx += dx * s; my += dy * s;
-              mvx += vx[j] * s; mvy += vy[j] * s;
+              const vxj = vx[j], vyj = vy[j];
+              mvx += vxj * s; mvy += vyj * s;
+              mv2 += (vxj * vxj + vyj * vyj) * s;
               if (d2 < space2 && d2 > 1e-6) {
                 const d = Math.sqrt(d2), push = s * (1 - d / T.space) / d;
                 sx -= dx * push; sy -= dy * push;
@@ -216,8 +321,9 @@
           }
 
           const speed = Math.sqrt(pvx * pvx + pvy * pvy) || 1e-6;
-          let fxi = (fx * speed - pvx) * T.current, fyi = (fy * speed - pvy) * T.current;
-          let want = 1 + mood, align = alignment;
+          let fxi = (fx * speed - pvx) * T.current + (hx * speed - pvx) * follow + pullX;
+          let fyi = (fy * speed - pvy) * T.current + (hy * speed - pvy) * follow + pullY;
+          let want = 1 + mood + T.regroup * (lureX * pvx + lureY * pvy) / speed, align = alignment;
 
           if (near < T.smallGroup) {
             if (schoolSize < 0) { schoolSize = this.findSchool(cx, cy); aimX = this.aimX; aimY = this.aimY; }
@@ -238,13 +344,18 @@
             const inv = 1 / near, pull = T.cohesion / SIGHT * inv;
             // Close ranks sideways more than nose to tail, so schools stretch out as they swim.
             const along = T.stretch * (mx * pvx + my * pvy) / (speed * speed);
+            // 0 when neighbours all swim the same way, 1 when they cancel out.
+            const clash = 1 - Math.sqrt((mvx * mvx + mvy * mvy) / (near * mv2 + 1e-9));
+            align *= 1 + T.settle * clash;
+            const goalX = mvx * inv + hx * T.cruise * clash, goalY = mvy * inv + hy * T.cruise * clash;
             if (want < T.burst) {
               // Relax in a crowd; hurry if the group is ahead, ease off if it is behind.
               want += (T.idle - 1) * Math.min(1, near / 40)
                 + T.keepUp * (mx * pvx + my * pvy) * inv / (SIGHT * speed);
+              want *= 1 - T.brake * clash;
             }
-            fxi += (mvx * inv - pvx) * align + (mx - pvx * along) * pull + sx * T.separation;
-            fyi += (mvy * inv - pvy) * align + (my - pvy * along) * pull + sy * T.separation;
+            fxi += (goalX - pvx) * align + (mx - pvx * along) * pull + sx * T.separation;
+            fyi += (goalY - pvy) * align + (my - pvy * along) * pull + sy * T.separation;
           }
           const a2 = fxi * fxi + fyi * fyi;
           // Slow fish push less water, so they turn more gently. Without this, crowds jitter.
