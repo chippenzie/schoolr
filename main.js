@@ -59,41 +59,39 @@
       y: view.height / 2 + school.down(p.y - view.y) * view.zoom,
     };
   }
-  function predatorAt(sx, sy) {
+  function predatorAt(sx, sy, slack = 8) {
     let best = 1, found = null;
     for (const p of school.predators) {
       const dx = school.across(toWorldX(sx) - p.x) * view.zoom, dy = school.down(toWorldY(sy) - p.y) * view.zoom;
       const hx = Math.cos(p.heading), hy = Math.sin(p.heading), size = predatorPixels(p, view);
       // An oval around the body, a little generous because they move.
-      const off = Math.hypot((dx * hx + dy * hy) / (size / 2 + 8), (dx * hy - dy * hx) / (size * 0.2 + 8));
+      const off = Math.hypot((dx * hx + dy * hy) / (size / 2 + slack), (dx * hy - dy * hx) / (size * 0.2 + slack));
       if (off < best) { best = off; found = p; }
     }
     return found;
   }
   canvas.addEventListener('contextmenu', e => e.preventDefault());
-  canvas.addEventListener('pointerdown', e => {
-    if (pour || pan) return;
-    const hit = e.button === 0 && predatorAt(e.clientX, e.clientY);
+  function press(x, y, id, hit) {
     if (hit) {
       selected = hit === selected ? null : hit;
-      return;
-    }
-    if (e.button === 0 && adding() !== 'fish') {
-      if (school.predators.length < MAX_PREDATORS) school.addPredator(adding(), toWorldX(e.clientX), toWorldY(e.clientY));
-      showCount();
-      return;
-    }
-    if (e.button === 0) {
-      school.add(toWorldX(e.clientX), toWorldY(e.clientY));
-      pour = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, held: 0, owed: 0 };
+    } else if (adding() !== 'fish') {
+      if (school.predators.length < MAX_PREDATORS) school.addPredator(adding(), toWorldX(x), toWorldY(y));
     } else {
-      pan = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      school.add(toWorldX(x), toWorldY(y));
+      pour = { id, x, y, startX: x, startY: y, held: 0, owed: 0 };
     }
-    canvas.setPointerCapture(e.pointerId);
     showCount();
+  }
+  canvas.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'touch') return touchDown(e);
+    if (pour || pan) return;
+    if (e.button === 0) press(e.clientX, e.clientY, e.pointerId, predatorAt(e.clientX, e.clientY));
+    else pan = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    canvas.setPointerCapture(e.pointerId);
   });
   canvas.addEventListener('pointermove', e => {
-    if (!pour && !pan) canvas.style.cursor = predatorAt(e.clientX, e.clientY) ? 'pointer' : '';
+    if (e.pointerType === 'touch') touchMove(e);
+    else if (!pour && !pan) canvas.style.cursor = predatorAt(e.clientX, e.clientY) ? 'pointer' : '';
     if (pour && pour.id === e.pointerId) {
       pour.x = e.clientX; pour.y = e.clientY;
       if (Math.hypot(pour.x - pour.startX, pour.y - pour.startY) > 6) pour.held = 1;
@@ -105,11 +103,61 @@
     }
   });
   const release = e => {
+    if (e.pointerType === 'touch') touchUp(e);
     if (pour && pour.id === e.pointerId) pour = null;
     if (pan && pan.id === e.pointerId) pan = null;
   };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
+
+  // --- Touch: one finger adds, two fingers zoom and pan ----------------------
+  // A first finger waits a moment before it adds anything, as it may be half of a pinch.
+  const fingers = new Map();
+  let finger = null, pinch = null;
+  function measurePinch() {
+    const [a, b] = fingers.values();
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, spread: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)) };
+  }
+  function touchDown(e) {
+    const x = e.clientX, y = e.clientY;
+    fingers.set(e.pointerId, { x, y });
+    canvas.setPointerCapture(e.pointerId);
+    if (fingers.size === 1) {
+      finger = { id: e.pointerId, x, y, held: 0, moved: false, hit: predatorAt(x, y, 18) };
+    } else {
+      finger = pour = null;
+      pinch = measurePinch();
+    }
+  }
+  function touchMove(e) {
+    const f = fingers.get(e.pointerId);
+    if (!f) return;
+    f.x = e.clientX; f.y = e.clientY;
+    if (finger && Math.hypot(f.x - finger.x, f.y - finger.y) > 10) finger.moved = true;
+    if (!pinch) return;
+    const wx = toWorldX(pinch.x), wy = toWorldY(pinch.y), now = measurePinch();
+    setZoom(view.zoom * now.spread / pinch.spread);
+    view.x += wx - toWorldX(now.x); // the water under the fingers moves with them
+    view.y += wy - toWorldY(now.y);
+    pinch = now;
+  }
+  function touchUp(e) {
+    fingers.delete(e.pointerId);
+    pinch = fingers.size > 1 ? measurePinch() : null;
+    if (finger && finger.id === e.pointerId) {
+      if (e.type === 'pointerup' && !finger.moved) press(finger.x, finger.y, finger.id, finger.hit); // a tap
+      finger = null;
+    }
+  }
+  // Holding or dragging one finger pours fish.
+  function holdFinger(dt) {
+    finger.held += dt;
+    if (finger.hit || adding() !== 'fish' || finger.held < (finger.moved ? 0.08 : 0.3)) return;
+    const at = fingers.get(finger.id);
+    press(at.x, at.y, finger.id, null);
+    pour.held = 1;
+    finger = null;
+  }
 
   function pourFish(dt) {
     pour.held += dt;
@@ -184,11 +232,12 @@
   });
 
   // --- Frame loop -------------------------------------------------------------
-  let last = performance.now(), cost = 0, sinceAdjust = 0, frames = 0, fpsFrom = last;
+  let last = performance.now(), cost = 0, sinceAdjust = 0;
   function frame(now) {
     // Capped, so a slow frame slows the fish down instead of making them jump.
     const dt = Math.min(0.033, Math.max(0, (now - last) / 1000));
     last = now;
+    if (finger) holdFinger(dt);
     if (pour) pourFish(dt);
     if (!paused) {
       const t = performance.now();
@@ -203,11 +252,6 @@
     if (selected && selected.dead) selected = null;
     draw(school, view);
     showCard();
-    frames++;
-    if (now - fpsFrom > 500) {
-      $('fps').textContent = Math.round(frames * 1000 / (now - fpsFrom)) + ' fps';
-      frames = 0; fpsFrom = now;
-    }
     requestAnimationFrame(frame);
   }
   showCount();

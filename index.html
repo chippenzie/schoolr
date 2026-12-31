@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>schoolr</title>
 <style>
-  html, body { margin: 0; height: 100%; overflow: hidden; }
+  html, body { margin: 0; height: 100%; overflow: hidden; overscroll-behavior: none; }
   body {
+    touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
     background: #0b3a4a radial-gradient(120% 110% at 35% 0%, #17677a 0%, #0d4557 45%, #072a3a 100%) fixed;
     color: #e4f1ef; font: 13px/1.4 ui-sans-serif, system-ui, sans-serif;
   }
@@ -16,18 +17,23 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     padding: 8px 8px 8px 14px; border-radius: 10px; background: #062430d9;
   }
-  #stats { font-variant-numeric: tabular-nums; width: 290px; white-space: nowrap; } /* fixed, so buttons never shift */
+  #stats { font-variant-numeric: tabular-nums; width: 230px; white-space: nowrap; } /* fixed, so buttons never shift */
   #count { font-weight: 650; font-size: 15px; }
-  #fps { color: #a3c4c6; margin-left: 8px; display: inline-block; min-width: 46px; }
   button {
     font: inherit; color: inherit; background: #1a4d5c; border: 0; border-radius: 6px;
     padding: 6px 11px; cursor: pointer; white-space: nowrap;
   }
-  button:hover { background: #256678; }
+  @media (hover: hover) { button:hover { background: #256678; } }
+  .touch { display: none; }
+  @media (pointer: coarse) {
+    .touch { display: inline; }
+    .mouse { display: none; }
+    button, .toggle label { padding-top: 10px !important; padding-bottom: 10px !important; }
+  }
   button:focus-visible { outline: 2px solid #ffd08a; outline-offset: 2px; }
   button:disabled { opacity: .4; cursor: default; }
-  .group { display: flex; align-items: center; gap: 4px; margin-right: 8px; }
-  .group > span:first-child { color: #a3c4c6; margin-right: 4px; }
+  .group { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-right: 8px; }
+  .group > span:first-child { white-space: nowrap; color: #a3c4c6; margin-right: 4px; }
   .toggle { display: flex; border-radius: 6px; background: #0f3642; }
   .toggle label { position: relative; padding: 6px 11px; border-radius: 6px; cursor: pointer; }
   .toggle input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
@@ -59,10 +65,10 @@
 </head>
 <body>
 <canvas id="sea" aria-label="Ocean. Click to add fish or predators, or click a predator to see how it is doing."></canvas>
-<div id="hint"><strong>Click to add a fish</strong>Hold or drag to pour in lots. Scroll to zoom, right-drag to move around.</div>
+<div id="hint"><strong><span class="mouse">Click</span><span class="touch">Tap</span> to add a fish</strong><span>Hold or drag to pour in lots. <span class="mouse">Scroll to zoom, right-drag to move around.</span><span class="touch">Pinch to zoom, drag two fingers to move around.</span></span></div>
 <div id="bar">
-  <span id="stats"><span id="count">0</span> fish, <span id="predators"></span> <span id="fps"></span></span>
-  <span class="group" role="radiogroup" aria-label="Clicking adds"><span>Click adds</span>
+  <span id="stats"><span id="count">0</span> fish, <span id="predators"></span></span>
+  <span class="group" role="radiogroup" aria-label="Clicking adds"><span><span class="mouse">Click</span><span class="touch">Tap</span> adds</span>
     <span class="toggle">
       <label><input type="radio" name="adds" value="fish" checked>Fish</label>
       <label><input type="radio" name="adds" value="hammerhead">Hammerhead</label>
