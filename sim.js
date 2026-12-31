@@ -53,6 +53,7 @@
   const FIELDS = ['x', 'y', 'vx', 'vy', 'ax', 'ay', 'seed', 'pace', 'energy'];
   const SCHOOL_MIN = 20;   // fish needed to count as a school
   const SURVEY_EVERY = 6;  // steps between looks at which schools exist
+  const ROOM = 50;         // area each fish gets in a new blob
   const TAU = Math.PI * 2;
   const NONE = [];
 
@@ -108,6 +109,15 @@
       return true;
     }
 
+    // A round blob of fish, all heading roughly the same way, so it is a school from the start.
+    addBlob(n, x, y) {
+      const radius = Math.sqrt(n * ROOM / Math.PI), heading = Math.random() * TAU;
+      for (let i = 0; i < n; i++) {
+        const r = radius * Math.sqrt(Math.random()), a = Math.random() * TAU;
+        if (!this.add(x + Math.cos(a) * r, y + Math.sin(a) * r, heading + (Math.random() - 0.5) * 0.5)) return;
+      }
+    }
+
     addPredator(kind, x, y, heading) {
       const p = new Predator(kind, this.wrapX(x), this.wrapY(y), heading);
       this.predators.push(p);
@@ -140,8 +150,8 @@
     hunt(dt) {
       const eaten = [];
       for (const p of this.predators) {
-        const i = p.step(this, dt);
-        if (i >= 0 && !eaten.includes(i)) eaten.push(i);
+        const i = p.step(this, dt, eaten);
+        if (i >= 0) eaten.push(i);
       }
       return eaten;
     }

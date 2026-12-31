@@ -28,11 +28,11 @@
   button:disabled { opacity: .4; cursor: default; }
   .group { display: flex; align-items: center; gap: 4px; margin-right: 8px; }
   .group > span:first-child { color: #a3c4c6; margin-right: 4px; }
-  #adds { display: flex; border-radius: 6px; background: #0f3642; }
-  #adds label { position: relative; padding: 6px 11px; border-radius: 6px; cursor: pointer; }
-  #adds input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
-  #adds label:has(:checked) { background: #ffd08a; color: #14303a; font-weight: 600; }
-  #adds label:has(:focus-visible) { outline: 2px solid #ffd08a; outline-offset: 2px; }
+  .toggle { display: flex; border-radius: 6px; background: #0f3642; }
+  .toggle label { position: relative; padding: 6px 11px; border-radius: 6px; cursor: pointer; }
+  .toggle input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  .toggle label:has(:checked) { background: #ffd08a; color: #14303a; font-weight: 600; }
+  .toggle label:has(:focus-visible) { outline: 2px solid #ffd08a; outline-offset: 2px; }
   #card {
     position: fixed; left: 0; top: 0; width: 176px; padding: 10px 12px; border-radius: 10px;
     background: #062430e6; cursor: pointer; user-select: none; font-variant-numeric: tabular-nums;
@@ -60,12 +60,16 @@
 <div id="bar">
   <span id="stats"><span id="count">0</span> fish, <span id="predators"></span> <span id="fps"></span></span>
   <span class="group" role="radiogroup" aria-label="Clicking adds"><span>Click adds</span>
-    <span id="adds">
+    <span class="toggle">
       <label><input type="radio" name="adds" value="fish" checked>Fish</label>
       <label><input type="radio" name="adds" value="hammerhead">Hammerhead</label>
     </span>
   </span>
   <span class="group"><span>Add fish</span>
+    <span class="toggle" role="radiogroup" aria-label="Place added fish">
+      <label><input type="radio" name="place" value="random" checked>Random</label>
+      <label><input type="radio" name="place" value="grouped">Grouped</label>
+    </span>
   <button data-add="100">+100</button>
   <button data-add="1000">+1,000</button>
   <button data-add="10000">+10,000</button>

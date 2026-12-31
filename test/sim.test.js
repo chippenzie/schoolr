@@ -180,6 +180,7 @@ test('hunger and low energy each lower the burst speed', () => {
 
 test('sharks catch one fish at a time, and each meal helps', () => {
   const s = crowd(1500, 3);
+  s.seed.forEach((_, i) => { s.seed[i] = i / 1500; }); // all different, to tell fish apart
   const seeds = new Set(s.seed.slice(0, s.count));
   let meals = 0;
   const lastMeal = new Map();
@@ -199,21 +200,76 @@ test('sharks catch one fish at a time, and each meal helps', () => {
   }
   console.log('fish eaten by 3 sharks in a minute:', meals);
   assert.ok(meals > 0);
-  assert.ok(s.count <= 1500 - meals + 1 && s.count >= 1500 - meals); // two may bite the same fish
+  assert.strictEqual(s.count, 1500 - meals);
   for (let i = 0; i < s.count; i++) assert.ok(seeds.delete(s.seed[i]) && Number.isFinite(s.x[i])); // the rest are intact
 });
 
-test('a shark cruises slower than fish, and fish keep clear of it', () => {
+test('a cruising shark is slower than fish', () => {
   const s = crowd(1500, 1), p = s.predators[0];
   p.hunger = 0; p.hunting = false; // not hunting, just passing through
-  let close = 0, expected = 0;
-  for (let k = 0; k < 60 * 20; k++) {
-    s.step(1 / 60);
-    if (k < 300) continue;
-    for (let i = 0; i < s.count; i++) if (Math.hypot(s.across(s.x[i] - p.x), s.down(s.y[i] - p.y)) < 40) close++;
-    expected += s.count * Math.PI * 40 * 40 / (s.width * s.height);
-  }
+  for (let k = 0; k < 60 * 20; k++) s.step(1 / 60);
   const sp = speeds(s);
-  assert.ok(p.speed < sp[sp.length >> 1]);
-  assert.ok(close < expected * 0.35, `${close} vs ${expected}`);
+  assert.ok(p.speed <= 0.51 && p.speed < sp[sp.length >> 1]);
+});
+
+test('a school parts around a shark swimming straight at it', () => {
+  // Average number of fish touching the shark, over several runs because each one varies a lot.
+  function touching(afraid) {
+    const runs = 8;
+    let touches = 0;
+    for (let r = 0; r < runs; r++) {
+      const s = new School(1500, 1000, 600);
+      s.addBlob(600, 750, 500);
+      const h = Math.atan2(s.vy[0], s.vx[0]);
+      const p = s.addPredator('hammerhead', 750 + Math.cos(h) * 250, 500 + Math.sin(h) * 250, h + Math.PI);
+      p.hunger = 0; p.hunting = false;
+      if (!afraid) p.kind = { ...p.kind, scare: 0, scareBurst: 0 };
+      for (let k = 0; k < 600; k++) {
+        s.step(1 / 60);
+        const hx = Math.cos(p.heading), hy = Math.sin(p.heading), half = p.kind.length / 2;
+        for (let i = 0; i < s.count; i++) {
+          const dx = s.across(s.x[i] - p.x), dy = s.down(s.y[i] - p.y);
+          const on = Math.max(-half, Math.min(half, dx * hx + dy * hy));
+          if (Math.hypot(dx - hx * on, dy - hy * on) < 12) touches += 1 / 600 / runs;
+        }
+      }
+    }
+    return touches;
+  }
+  const afraid = touching(true), unafraid = touching(false);
+  console.log('fish touching the shark:', afraid.toFixed(1), 'if unafraid:', unafraid.toFixed(1));
+  assert.ok(afraid < unafraid / 2);
+});
+
+test('a shark turns about its head, with the body following', () => {
+  const s = crowd(0, 1), p = s.predators[0];
+  const head = () => [p.x + Math.cos(p.heading) * p.kind.length * 0.42, p.y + Math.sin(p.heading) * p.kind.length * 0.42];
+  let turned = 0;
+  s.addPredator('hammerhead', p.x + 40, p.y + 30); // crowding makes them turn away
+  for (let k = 0; k < 600; k++) {
+    const [x, y] = head(), before = p.heading;
+    s.step(1 / 60);
+    const [nx, ny] = head(), turn = p.heading - before;
+    const dx = s.across(nx - x), dy = s.down(ny - y);
+    // The head goes straight ahead, never sideways.
+    assert.ok(Math.abs(dx * Math.sin(p.heading) - dy * Math.cos(p.heading)) < 1e-6);
+    turned += Math.abs(turn);
+  }
+  assert.ok(turned > 0.5 && Math.abs(p.bend) <= 0.9);
+});
+
+test('a blob of fish is a school from the start, and stays one', () => {
+  for (const n of [100, 1000]) {
+    const s = new School(3000, 2000, n + 50);
+    s.addBlob(n, 20, 20); // across the wrap
+    assert.strictEqual(s.count, n);
+    for (const seconds of [0, 1, 9]) {
+      for (let i = 0; i < 60 * seconds; i++) s.step(1 / 60);
+      const { order, inSchool } = localOrder(s);
+      console.log(`blob of ${n}, +${seconds} s: alignment ${order.toFixed(2)}, in school ${inSchool.toFixed(2)}`);
+      assert.ok(order > 0.85 && inSchool > 0.9);
+    }
+    s.addBlob(n, 500, 500);
+    assert.strictEqual(s.count, n + 50); // stops at capacity
+  }
 });

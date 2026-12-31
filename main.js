@@ -163,7 +163,14 @@
     for (const b of addButtons) b.disabled = school.count >= MAX_FISH;
   }
   for (const b of addButtons) b.addEventListener('click', () => {
-    for (let i = +b.dataset.add; i > 0; i--) school.add(Math.random() * school.width, Math.random() * school.height);
+    const n = +b.dataset.add;
+    if (document.querySelector('[name=place]:checked').value === 'grouped') {
+      // Somewhere in view, but not right at the edge.
+      const spot = size => size * (0.2 + 0.6 * Math.random());
+      school.addBlob(n, toWorldX(spot(view.width)), toWorldY(spot(view.height)));
+    } else {
+      for (let i = 0; i < n; i++) school.add(Math.random() * school.width, Math.random() * school.height);
+    }
     showCount();
   });
   $('clear').addEventListener('click', () => { school.clear(); selected = null; showCount(); });

@@ -45,13 +45,16 @@
   const PREDATOR_VERTEX = `#version 300 es
     in vec3 shape;
     uniform vec2 at, dir, camera, world, viewport;
-    uniform float zoom, len, swim;
+    uniform float zoom, len, swim, bend;
     out vec4 tint;
     void main() {
       // A wave runs down the body, growing toward the tail.
       float back = 0.5 - shape.x;
       vec2 p = shape.xy;
       p.y += sin(swim + shape.x * 5.0) * (0.012 + 0.085 * back * back);
+      // In a turn the body curves along the path the head took.
+      float behind = max(0.0, 0.42 - shape.x);
+      p += vec2(bend * bend * behind / 6.0, bend / 2.0) * behind * behind;
       vec2 d = at - camera;
       d -= world * round(d / world);
       // Four copies, so one crossing the ocean's edge shows on both sides.
@@ -117,7 +120,7 @@
     if (!gl) return null;
     const camera = ['camera', 'world', 'viewport', 'zoom', 'len'];
     const fish = createProgram(gl, VERTEX, [...camera, 'time']);
-    const shark = createProgram(gl, PREDATOR_VERTEX, [...camera, 'at', 'dir', 'swim']);
+    const shark = createProgram(gl, PREDATOR_VERTEX, [...camera, 'at', 'dir', 'swim', 'bend']);
 
     function attribute(program, name, size, data, usage, divisor) {
       const buffer = gl.createBuffer(), loc = gl.getAttribLocation(program, name);
@@ -174,6 +177,7 @@
         gl.uniform2f(shark.uniform.dir, Math.cos(p.heading), Math.sin(p.heading));
         gl.uniform1f(shark.uniform.len, predatorPixels(p, view));
         gl.uniform1f(shark.uniform.swim, p.swim % TAU);
+        gl.uniform1f(shark.uniform.bend, p.bend);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, HAMMERHEAD.length / 3, 4);
       }
     }

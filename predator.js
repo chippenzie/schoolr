@@ -3,13 +3,15 @@
   'use strict';
 
   const TAU = Math.PI * 2;
+  const HEAD = 0.42;     // how far ahead of the middle the head is, in body lengths
+  const MAX_BEND = 0.9;  // most the body curves, head to tail, in radians
 
   // One entry per species. Speeds are multiples of the fish's cruising speed.
   const SPECIES = {
     hammerhead: {
       name: 'Hammerhead',
       length: 100,       // world units; a fish is about 9
-      cruise: 0.62,      // slower than its prey
+      cruise: 0.5,       // slower than its prey, even a school that is idling
       burst: 2.6,        // as fast as a bursting fish, but only when fed and full of energy
       weakBurst: 1.7,    // burst speed when starving and exhausted
       burstTime: 2.6,    // seconds
@@ -44,6 +46,7 @@
       this.chewing = 0;              // seconds left
       this.target = -1;              // seed of the fish being chased
       this.eaten = 0;
+      this.bend = 0;                 // how curved the body is; positive toward +heading
       this.swim = Math.random() * TAU; // tail beat, for drawing
     }
 
@@ -56,8 +59,9 @@
     }
 
     // `ocean` is the School, with its grid freshly sorted.
+    // `taken` lists fish other predators caught in this same step.
     // Returns the index of the fish caught in this step, or -1.
-    step(ocean, dt) {
+    step(ocean, dt, taken) {
       const K = this.kind;
       this.hunger = Math.min(1, this.hunger + dt / K.hungerTime);
       this.energy = Math.max(0, this.energy - dt / K.energyTime);
@@ -65,9 +69,9 @@
       if (this.hunger > K.peckish) this.hunting = true;
       else if (this.hunger < K.full) this.hunting = false;
 
-      let hx = Math.cos(this.heading), hy = Math.sin(this.heading);
+      const hx = Math.cos(this.heading), hy = Math.sin(this.heading);
       const mouthX = this.x + hx * K.length * 0.46, mouthY = this.y + hy * K.length * 0.46;
-      const prey = this.hunting && !this.chewing ? this.pickPrey(ocean, mouthX, mouthY, hx, hy) : null;
+      const prey = this.hunting && !this.chewing ? this.pickPrey(ocean, mouthX, mouthY, hx, hy, taken) : null;
 
       let caught = -1;
       if (prey && prey.dist < K.mouth) {
@@ -110,7 +114,8 @@
       let turn = Math.atan2(goY, goX) - this.heading;
       turn -= TAU * Math.round(turn / TAU);
       const most = (this.bursting ? K.burstTurn : K.turn) * dt;
-      this.heading += Math.max(-most, Math.min(most, turn * Math.min(1, dt * 6)));
+      turn = Math.max(-most, Math.min(most, turn * Math.min(1, dt * 6)));
+      this.heading += turn;
 
       const want = this.bursting ? this.topSpeed : K.cruise;
       this.speed += (want - this.speed) * Math.min(1, dt * (want > this.speed ? 5 : 1.5));
@@ -119,17 +124,21 @@
         if (this.stamina <= 1) this.stamina = 0;
       } else this.stamina = Math.min(1, this.stamina + dt / K.restTime);
 
-      hx = Math.cos(this.heading); hy = Math.sin(this.heading);
-      const go = this.speed * ocean.tuning.cruise * dt;
-      this.x = ocean.wrapX(this.x + hx * go);
-      this.y = ocean.wrapY(this.y + hy * go);
+      // Turn about the head: it only ever moves forward, and the rest of the body swings in behind.
+      const head = K.length * HEAD, go = this.speed * ocean.tuning.cruise * dt;
+      const nx = Math.cos(this.heading), ny = Math.sin(this.heading);
+      this.x = ocean.wrapX(this.x + (hx - nx) * head + nx * go);
+      this.y = ocean.wrapY(this.y + (hy - ny) * head + ny * go);
+      // The body lies along the path the head took, as far as a shark can bend.
+      const curve = go > 0 ? turn * K.length / go : 0;
+      this.bend += (Math.max(-MAX_BEND, Math.min(MAX_BEND, curve)) - this.bend) * Math.min(1, dt * 4);
       this.swim += dt * (2 + 4 * this.speed);
       return caught;
     }
 
     // The easiest fish within striking distance of the mouth: near, and preferably ahead.
     // Sticks with the one it is already chasing unless another is clearly easier.
-    pickPrey(ocean, mx, my, hx, hy) {
+    pickPrey(ocean, mx, my, hx, hy, taken) {
       const { x, y, seed, cellStart, cols, rows, cellSize } = ocean;
       const { strike, mouth } = this.kind, reach = Math.ceil(strike / cellSize);
       const cx = Math.floor(mx / cellSize), cy = Math.floor(my / cellSize);
@@ -138,7 +147,7 @@
         const c = ((gy % rows) + rows) % rows * cols + ((gx % cols) + cols) % cols;
         for (let i = cellStart[c]; i < cellStart[c + 1]; i++) {
           const dx = ocean.across(x[i] - mx), dy = ocean.down(y[i] - my), d2 = dx * dx + dy * dy;
-          if (d2 > strike * strike) continue;
+          if (d2 > strike * strike || taken.includes(i)) continue;
           const d = Math.sqrt(d2);
           let cost = d * 1.7 - 0.7 * (dx * hx + dy * hy);
           if (seed[i] === this.target) cost -= 25;
