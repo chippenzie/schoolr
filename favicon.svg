@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- The same gradient as the page background in index.html. -->
+  <radialGradient id="ocean" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(22.4 0) scale(76.8 70.4)">
+    <stop stop-color="#17677a"/>
+    <stop offset=".45" stop-color="#0d4557"/>
+    <stop offset="1" stop-color="#072a3a"/>
+  </radialGradient>
+  <rect width="64" height="64" rx="14" fill="url(#ocean)"/>
+</svg>
