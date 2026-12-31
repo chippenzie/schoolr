@@ -149,3 +149,71 @@ test('two schools meeting head-on merge instead of passing through', () => {
   console.log('head-on meetings that merged:', merged, '/', runs);
   assert.ok(merged >= 6);
 });
+
+// --- Predators ---------------------------------------------------------------
+
+function crowd(n, sharks) {
+  const s = new School(1500, 1000, n);
+  for (let i = 0; i < n; i++) s.add(Math.random() * s.width, Math.random() * s.height);
+  for (let i = 0; i < sharks; i++) s.addPredator('hammerhead', Math.random() * s.width, Math.random() * s.height);
+  return s;
+}
+
+test('a shark with nothing to eat gets hungry faster than it tires, and its burst weakens', () => {
+  const s = crowd(0, 1), p = s.predators[0];
+  p.hunger = 0; p.energy = 1;
+  const fresh = p.topSpeed;
+  assert.strictEqual(fresh, s.tuning.burst); // as fast as a bursting fish
+  for (let i = 0; i < 60 * 30; i++) s.step(1 / 60);
+  assert.ok(p.hunger > 1 - p.energy && p.energy < 1);
+  assert.ok(p.topSpeed < fresh);
+  for (let i = 0; i < 60 * 200; i++) s.step(1 / 60);
+  assert.strictEqual(p.hunger, 1);
+  assert.strictEqual(p.energy, 0);
+});
+
+test('hunger and low energy each lower the burst speed', () => {
+  const p = crowd(0, 1).predators[0];
+  const at = (energy, hunger) => { p.energy = energy; p.hunger = hunger; return p.topSpeed; };
+  assert.ok(at(1, 0) > at(0.5, 0) && at(1, 0) > at(1, 0.5) && at(0.5, 0.5) > at(0, 1));
+});
+
+test('sharks catch one fish at a time, and each meal helps', () => {
+  const s = crowd(1500, 3);
+  const seeds = new Set(s.seed.slice(0, s.count));
+  let meals = 0;
+  const lastMeal = new Map();
+  for (let k = 0; k < 60 * 60; k++) {
+    const before = s.predators.map(p => ({ eaten: p.eaten, hunger: p.hunger, energy: p.energy }));
+    s.step(1 / 60);
+    s.predators.forEach((p, i) => {
+      const n = p.eaten - before[i].eaten;
+      assert.ok(n <= 1);
+      if (!n) return;
+      meals++;
+      assert.ok(p.hunger < before[i].hunger);
+      assert.ok(p.energy > before[i].energy || p.energy === 1);
+      if (lastMeal.has(p)) assert.ok(k - lastMeal.get(p) >= p.kind.chew * 60 - 2);
+      lastMeal.set(p, k);
+    });
+  }
+  console.log('fish eaten by 3 sharks in a minute:', meals);
+  assert.ok(meals > 0);
+  assert.ok(s.count <= 1500 - meals + 1 && s.count >= 1500 - meals); // two may bite the same fish
+  for (let i = 0; i < s.count; i++) assert.ok(seeds.delete(s.seed[i]) && Number.isFinite(s.x[i])); // the rest are intact
+});
+
+test('a shark cruises slower than fish, and fish keep clear of it', () => {
+  const s = crowd(1500, 1), p = s.predators[0];
+  p.hunger = 0; p.hunting = false; // not hunting, just passing through
+  let close = 0, expected = 0;
+  for (let k = 0; k < 60 * 20; k++) {
+    s.step(1 / 60);
+    if (k < 300) continue;
+    for (let i = 0; i < s.count; i++) if (Math.hypot(s.across(s.x[i] - p.x), s.down(s.y[i] - p.y)) < 40) close++;
+    expected += s.count * Math.PI * 40 * 40 / (s.width * s.height);
+  }
+  const sp = speeds(s);
+  assert.ok(p.speed < sp[sp.length >> 1]);
+  assert.ok(close < expected * 0.35, `${close} vs ${expected}`);
+});

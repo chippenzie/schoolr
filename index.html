@@ -16,7 +16,7 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     padding: 8px 8px 8px 14px; border-radius: 10px; background: #062430d9;
   }
-  #stats { font-variant-numeric: tabular-nums; width: 164px; white-space: nowrap; } /* fixed, so buttons never shift */
+  #stats { font-variant-numeric: tabular-nums; width: 236px; white-space: nowrap; } /* fixed, so buttons never shift */
   #count { font-weight: 650; font-size: 15px; }
   #fps { color: #a3c4c6; margin-left: 8px; display: inline-block; min-width: 46px; }
   button {
@@ -26,6 +26,26 @@
   button:hover { background: #256678; }
   button:focus-visible { outline: 2px solid #ffd08a; outline-offset: 2px; }
   button:disabled { opacity: .4; cursor: default; }
+  .group { display: flex; align-items: center; gap: 4px; margin-right: 8px; }
+  .group > span:first-child { color: #a3c4c6; margin-right: 4px; }
+  #adds { display: flex; border-radius: 6px; background: #0f3642; }
+  #adds label { position: relative; padding: 6px 11px; border-radius: 6px; cursor: pointer; }
+  #adds input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+  #adds label:has(:checked) { background: #ffd08a; color: #14303a; font-weight: 600; }
+  #adds label:has(:focus-visible) { outline: 2px solid #ffd08a; outline-offset: 2px; }
+  #card {
+    position: fixed; left: 0; top: 0; width: 176px; padding: 10px 12px; border-radius: 10px;
+    background: #062430e6; cursor: pointer; user-select: none; font-variant-numeric: tabular-nums;
+  }
+  #card[hidden] { display: none; }
+  #card strong { display: block; font-size: 14px; margin-bottom: 6px; }
+  #card div { display: flex; justify-content: space-between; margin-top: 4px; }
+  #card progress { display: block; width: 100%; height: 6px; margin-top: 3px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: #1a4d5c; }
+  #card progress::-webkit-progress-bar { background: #1a4d5c; }
+  #energy::-webkit-progress-value { background: #7fd6a4; }
+  #energy::-moz-progress-bar { background: #7fd6a4; }
+  #hunger::-webkit-progress-value { background: #f59a6b; }
+  #hunger::-moz-progress-bar { background: #f59a6b; }
   #hint {
     position: fixed; inset: 0; display: grid; place-content: center; text-align: center; padding: 24px;
     pointer-events: none; transition: opacity .6s; font-size: 15px; color: #c3dcdc;
@@ -35,16 +55,33 @@
 </style>
 </head>
 <body>
-<canvas id="sea" aria-label="Ocean. Click to add fish."></canvas>
+<canvas id="sea" aria-label="Ocean. Click to add fish or predators, or click a predator to see how it is doing."></canvas>
 <div id="hint"><strong>Click to add a fish</strong>Hold or drag to pour in lots. Scroll to zoom, right-drag to move around.</div>
 <div id="bar">
-  <span id="stats"><span id="count">0</span> fish <span id="fps"></span></span>
+  <span id="stats"><span id="count">0</span> fish, <span id="predators"></span> <span id="fps"></span></span>
+  <span class="group" role="radiogroup" aria-label="Clicking adds"><span>Click adds</span>
+    <span id="adds">
+      <label><input type="radio" name="adds" value="fish" checked>Fish</label>
+      <label><input type="radio" name="adds" value="hammerhead">Hammerhead</label>
+    </span>
+  </span>
+  <span class="group"><span>Add fish</span>
   <button data-add="100">+100</button>
   <button data-add="1000">+1,000</button>
   <button data-add="10000">+10,000</button>
+  </span>
   <button id="pause">Pause</button>
   <button id="clear">Clear</button>
 </div>
+<div id="card" hidden>
+  <strong id="kind"></strong>
+  <div><span>Energy</span><span id="energyText"></span></div>
+  <progress id="energy" max="100" aria-label="Energy"></progress>
+  <div><span>Hunger</span><span id="hungerText"></span></div>
+  <progress id="hunger" max="100" aria-label="Hunger"></progress>
+  <div><span>Fish eaten</span><span id="eaten"></span></div>
+</div>
+<script src="predator.js"></script>
 <script src="sim.js"></script>
 <script src="render.js"></script>
 <script src="main.js"></script>

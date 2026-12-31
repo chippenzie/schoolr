@@ -8,6 +8,8 @@
 (function (root) {
   'use strict';
 
+  const Predator = typeof module !== 'undefined' ? require('./predator.js').Predator : root.Predator;
+
   const TUNING = {
     cruise: 85,       // preferred speed, world units per second
     separation: 500,  // push away from fish closer than `space`
@@ -37,6 +39,11 @@
     restTime: 4,      // seconds to recover before the next one
     chase: 220,       // pull toward a bigger school in the distance
     smallGroup: 25,   // fish with fewer neighbours than this look for a bigger school
+
+    flee: 1100,       // push away from a predator
+    fleeAccel: 3,     // frightened fish turn this many times harder
+    fleeRest: 0.5,    // how rested a fish must be to burst away; tired ones get caught
+    fleeTired: 1.25,  // speed when too tired to burst
   };
   const SIGHT = 42;   // how far a fish can see; also the grid cell size
   const SAMPLE = 12;  // most neighbours examined per cell
@@ -47,6 +54,7 @@
   const SCHOOL_MIN = 20;   // fish needed to count as a school
   const SURVEY_EVERY = 6;  // steps between looks at which schools exist
   const TAU = Math.PI * 2;
+  const NONE = [];
 
   class School {
     constructor(width, height, capacity) {
@@ -56,6 +64,8 @@
       this.height = this.rows * SIGHT;
       this.capacity = capacity;
       this.count = 0;
+      this.predators = [];
+      this.cellSize = SIGHT;
       this.time = 0;
       this.tick = 0;
       this.groups = 1;
@@ -98,17 +108,47 @@
       return true;
     }
 
-    clear() { this.count = 0; }
+    addPredator(kind, x, y, heading) {
+      const p = new Predator(kind, this.wrapX(x), this.wrapY(y), heading);
+      this.predators.push(p);
+      return p;
+    }
+
+    clear() { this.count = 0; this.predators.length = 0; }
+
+    wrapX(x) { return wrap(x, this.width); }
+    wrapY(y) { return wrap(y, this.height); }
+    // Shortest way between two points, given their difference: it may be across the wrap.
+    across(dx) { return dx - this.width * Math.round(dx / this.width); }
+    down(dy) { return dy - this.height * Math.round(dy / this.height); }
 
     step(dt) {
       this.time += dt;
       this.tick++;
-      if (!this.count) return;
+      if (!this.count && !this.predators.length) return;
       this.sortIntoCells();
       this.surveyBlocks();
       if (this.tick % SURVEY_EVERY === 0) this.pairSchools();
+      const eaten = this.hunt(dt);
       this.steer(dt);
       this.move(dt);
+      // Last, because removing a fish puts the grid out of date.
+      for (const i of eaten.sort((a, b) => b - a)) this.remove(i);
+    }
+
+    // Moves the predators. Returns the fish they caught.
+    hunt(dt) {
+      const eaten = [];
+      for (const p of this.predators) {
+        const i = p.step(this, dt);
+        if (i >= 0 && !eaten.includes(i)) eaten.push(i);
+      }
+      return eaten;
+    }
+
+    remove(i) {
+      const last = --this.count;
+      for (const f of FIELDS) this[f][i] = this[f][last];
     }
 
     // Counting sort. Neighbours end up next to each other in memory too.
@@ -254,7 +294,6 @@
       const { x, y, vx, vy, ax, ay, seed, pace, energy, cellStart, cols, rows, width, height, groups, tick, time } = this;
       const T = this.tuning;
       const sight2 = SIGHT * SIGHT, space2 = T.space * T.space;
-      const maxA2 = T.maxAccel * T.maxAccel;
       const turn = tick % groups;
       // Fish hold a decision for `groups` steps. Pushing apart on stale positions overshoots
       // and feeds wobble into the school, so damp in proportion to how stale they get.
@@ -296,6 +335,7 @@
         let hx = area[2] / T.cruise + 0.3 * fx, hy = area[3] / T.cruise + 0.3 * fy;
         const hl = Math.sqrt(hx * hx + hy * hy) || 1;
         hx /= hl; hy /= hl;
+        const threats = this.threatsNear(cx, cy);
         let schoolSize = -1, aimX = 0, aimY = 0; // looked up only if a fish here needs it
 
         for (let i = first; i < last; i++) {
@@ -357,14 +397,45 @@
             fxi += (goalX - pvx) * align + (mx - pvx * along) * pull + sx * T.separation;
             fyi += (goalY - pvy) * align + (my - pvy * along) * pull + sy * T.separation;
           }
+          let reach = 1; // how much harder than usual this fish may push
+          for (const p of threats) {
+            // Distance to the body, not just its centre: it is a long animal.
+            const hx = Math.cos(p.heading), hy = Math.sin(p.heading), half = p.kind.length / 2;
+            let dx = this.across(px - p.x), dy = this.down(py - p.y);
+            const along = dx * hx + dy * hy, side = dy * hx - dx * hy;
+            const on = along > half ? half : along < -half ? -half : along;
+            dx -= hx * on; dy -= hy * on;
+            const d = Math.sqrt(dx * dx + dy * dy) || 1e-6;
+            const scare = p.bursting ? p.kind.scareBurst : p.kind.scare;
+            if (d >= scare) continue;
+            // Those in its path also dodge sideways, so the school splits around it.
+            const dodge = along > 0 ? (side < 0 ? -0.7 : 0.7) : 0;
+            const push = T.flee * (1.2 - d / scare);
+            fxi += (dx / d - hy * dodge) * push;
+            fyi += (dy / d + hx * dodge) * push;
+            reach = T.fleeAccel;
+            if (p.bursting && energy[i] <= 1 && energy[i] >= T.fleeRest) energy[i] += 1;
+            want = energy[i] > 1 ? T.burst : Math.max(want, T.fleeTired);
+          }
           const a2 = fxi * fxi + fyi * fyi;
           // Slow fish push less water, so they turn more gently. Without this, crowds jitter.
-          const grip = Math.min(1, T.gripMin + (1 - T.gripMin) * speed / T.cruise), limit2 = maxA2 * grip * grip;
-          if (a2 > limit2) { const f = T.maxAccel * grip / Math.sqrt(a2); fxi *= f; fyi *= f; }
+          const grip = Math.min(1, T.gripMin + (1 - T.gripMin) * speed / T.cruise), most = T.maxAccel * grip * reach;
+          if (a2 > most * most) { const f = most / Math.sqrt(a2); fxi *= f; fyi *= f; }
           ax[i] = fxi; ay[i] = fyi;
           pace[i] = want;
         }
       }
+    }
+
+    // Predators close enough to frighten a fish in this cell.
+    threatsNear(cx, cy) {
+      if (!this.predators.length) return NONE;
+      const px = (cx + 0.5) * SIGHT, py = (cy + 0.5) * SIGHT;
+      return this.predators.filter(p => {
+        const far = p.kind.scareBurst + p.kind.length / 2 + SIGHT;
+        const dx = this.across(px - p.x), dy = this.down(py - p.y);
+        return dx * dx + dy * dy < far * far;
+      });
     }
 
     move(dt) {

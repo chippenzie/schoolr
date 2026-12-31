@@ -3,6 +3,7 @@
   'use strict';
 
   const MAX_FISH = 100000;
+  const MAX_PREDATORS = 50;
   const OCEAN_AREA = 4096 * 2560;  // world units; shaped to match the window at load
   const MAX_ZOOM = 5;
   const POUR_PER_SECOND = 400;
@@ -38,7 +39,7 @@
   const toWorldX = sx => view.x + (sx - view.width / 2) / view.zoom;
   const toWorldY = sy => view.y + (sy - view.height / 2) / view.zoom;
 
-  canvas.addEventListener('wheel', e => {
+  for (const el of [canvas, $('card')]) el.addEventListener('wheel', e => {
     e.preventDefault();
     const wx = toWorldX(e.clientX), wy = toWorldY(e.clientY);
     const pixels = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
@@ -47,11 +48,41 @@
     view.y += wy - toWorldY(e.clientY);
   }, { passive: false });
 
-  // --- Adding fish and panning ---------------------------------------------
-  let pour = null, pan = null;
+  // --- Clicking: add fish, add predators, or inspect one -------------------
+  let pour = null, pan = null, selected = null;
+  const adding = () => document.querySelector('[name=adds]:checked').value;
+
+  // Where a predator is on screen, for the copy nearest the camera.
+  function onScreen(p) {
+    return {
+      x: view.width / 2 + school.across(p.x - view.x) * view.zoom,
+      y: view.height / 2 + school.down(p.y - view.y) * view.zoom,
+    };
+  }
+  function predatorAt(sx, sy) {
+    let best = 1, found = null;
+    for (const p of school.predators) {
+      const dx = school.across(toWorldX(sx) - p.x) * view.zoom, dy = school.down(toWorldY(sy) - p.y) * view.zoom;
+      const hx = Math.cos(p.heading), hy = Math.sin(p.heading), size = predatorPixels(p, view);
+      // An oval around the body, a little generous because they move.
+      const off = Math.hypot((dx * hx + dy * hy) / (size / 2 + 8), (dx * hy - dy * hx) / (size * 0.2 + 8));
+      if (off < best) { best = off; found = p; }
+    }
+    return found;
+  }
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('pointerdown', e => {
     if (pour || pan) return;
+    const hit = e.button === 0 && predatorAt(e.clientX, e.clientY);
+    if (hit) {
+      selected = hit === selected ? null : hit;
+      return;
+    }
+    if (e.button === 0 && adding() !== 'fish') {
+      if (school.predators.length < MAX_PREDATORS) school.addPredator(adding(), toWorldX(e.clientX), toWorldY(e.clientY));
+      showCount();
+      return;
+    }
     if (e.button === 0) {
       school.add(toWorldX(e.clientX), toWorldY(e.clientY));
       pour = { id: e.pointerId, x: e.clientX, y: e.clientY, startX: e.clientX, startY: e.clientY, held: 0, owed: 0 };
@@ -62,6 +93,7 @@
     showCount();
   });
   canvas.addEventListener('pointermove', e => {
+    if (!pour && !pan) canvas.style.cursor = predatorAt(e.clientX, e.clientY) ? 'pointer' : '';
     if (pour && pour.id === e.pointerId) {
       pour.x = e.clientX; pour.y = e.clientY;
       if (Math.hypot(pour.x - pour.startX, pour.y - pour.startY) > 6) pour.held = 1;
@@ -90,19 +122,51 @@
     showCount();
   }
 
+  addEventListener('keydown', e => { if (e.key === 'Escape') selected = null; });
+
+  // --- Predator card: floats beside the selected one -------------------------
+  const card = $('card');
+  // On press, not click: the card moves with the shark and could slip out from under the cursor.
+  card.addEventListener('pointerdown', () => { selected = null; });
+  function showCard() {
+    card.hidden = !selected;
+    if (!selected) return;
+    const p = selected, at = onScreen(p), gap = predatorPixels(p, view) / 2 + 14;
+    $('kind').textContent = p.kind.name;
+    for (const level of ['energy', 'hunger']) {
+      const percent = Math.round(p[level] * 100);
+      $(level).value = percent;
+      $(level + 'Text').textContent = percent + '%';
+    }
+    $('eaten').textContent = p.eaten.toLocaleString('en-US');
+    const w = card.offsetWidth, h = card.offsetHeight, floor = $('bar').offsetTop;
+    let x = at.x + gap, y = at.y - h / 2; // right of it, else left, else below, else above
+    if (x + w > view.width - 8) x = at.x - gap - w;
+    if (x < 8) {
+      x = at.x - w / 2;
+      y = at.y + gap + h < floor - 8 ? at.y + gap : at.y - gap - h;
+    }
+    const clamp = (v, max) => Math.max(8, Math.min(max - 8, v));
+    card.style.transform = `translate(${clamp(x, view.width - w)}px, ${clamp(y, floor - h)}px)`;
+  }
+
   // --- Controls -------------------------------------------------------------
   let paused = false;
   const addButtons = [...document.querySelectorAll('[data-add]')];
+  let shownFish = -1;
   function showCount() {
+    shownFish = school.count;
+    const sharks = school.predators.length;
+    $('predators').textContent = sharks + (sharks === 1 ? ' shark' : ' sharks');
     $('count').textContent = school.count.toLocaleString('en-US');
-    $('hint').classList.toggle('gone', school.count > 0);
+    $('hint').classList.toggle('gone', school.count + school.predators.length > 0);
     for (const b of addButtons) b.disabled = school.count >= MAX_FISH;
   }
   for (const b of addButtons) b.addEventListener('click', () => {
     for (let i = +b.dataset.add; i > 0; i--) school.add(Math.random() * school.width, Math.random() * school.height);
     showCount();
   });
-  $('clear').addEventListener('click', () => { school.clear(); showCount(); });
+  $('clear').addEventListener('click', () => { school.clear(); selected = null; showCount(); });
   $('pause').addEventListener('click', () => {
     paused = !paused;
     $('pause').textContent = paused ? 'Resume' : 'Pause';
@@ -124,7 +188,9 @@
         else if (cost < SIM_BUDGET_MS * 0.5 && school.groups > 1) { school.groups--; sinceAdjust = 0; }
       }
     }
+    if (school.count !== shownFish) showCount(); // some were eaten
     draw(school, view);
+    showCard();
     frames++;
     if (now - fpsFrom > 500) {
       $('fps').textContent = Math.round(frames * 1000 / (now - fpsFrom)) + ' fps';
