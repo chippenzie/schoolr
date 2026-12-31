@@ -245,7 +245,7 @@ test('a shark turns about its head, with the body following', () => {
   const s = crowd(0, 1), p = s.predators[0];
   const head = () => [p.x + Math.cos(p.heading) * p.kind.length * 0.42, p.y + Math.sin(p.heading) * p.kind.length * 0.42];
   let turned = 0;
-  s.addPredator('hammerhead', p.x + 40, p.y + 30); // crowding makes them turn away
+  p.course += 2; // a new course, so it has to turn
   for (let k = 0; k < 600; k++) {
     const [x, y] = head(), before = p.heading;
     s.step(1 / 60);
@@ -405,6 +405,7 @@ test('orcas that find each other swim together, and say what they are doing', ()
   assert.strictEqual(a.doing, 'Swimming alone');
   for (let k = 0; k < 60 * 40; k++) {
     a.hunger = b.hunger = 0.5; // not hungry enough to bother the shark
+    shark.x = 3500; shark.y = 300; // kept away, as orcas swerve for one that crosses their path
     s.step(1 / 60);
     if (k > 60 * 30) {
       assert.ok(apart() < 300, `${apart()} apart`);
@@ -449,4 +450,16 @@ test('orcas follow one leader, and swim nearly straight when there is nothing to
   for (let k = 0; k < 3; k++) s.step(1 / 60);
   assert.strictEqual(followers[0].leader, null);
   assert.ok(followers.slice(1).every(f => f.leader === followers[0]));
+});
+
+test('a hammerhead with nothing to chase swims nearly straight', () => {
+  const s = new School(4096, 2560, 1), p = s.addPredator('hammerhead', 1000, 1000);
+  let x = 0, y = 0, length = 0;
+  for (let k = 0; k < 60 * 20; k++) {
+    const px = p.x, py = p.y;
+    s.step(1 / 60);
+    const dx = s.across(p.x - px), dy = s.down(p.y - py);
+    x += dx; y += dy; length += Math.hypot(dx, dy);
+  }
+  assert.ok(Math.hypot(x, y) > length * 0.95);
 });

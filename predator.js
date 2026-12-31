@@ -18,6 +18,7 @@
       restTime: 5,       // seconds between bursts
       turn: 1.8,         // radians per second
       burstTurn: 3,
+      calmTurn: 0.6,     // turns this gently when not after a particular fish
       sight: 1200,       // notices schools from this far
       strike: 200,       // goes for a single fish from this far
       mouth: 13,         // a fish this close to the mouth is caught
@@ -60,7 +61,7 @@
       scareBurst: 130,
       eats: ['hammerhead'],
       company: 1000,     // joins its own kind within this distance, and follows their leader
-      calmTurn: 0.5,     // turns this gently when not after anything
+      calmTurn: 0.5,
       herds: true,       // teams up with others nearby; see pod.js
       desperate: 0.75,   // hunts other predators above this hunger
       quarrySight: 600,  // when they are this close
@@ -194,12 +195,11 @@
             goX = school.dx; goY = school.dy;
             this.active = true;
           } else {
-            // Nothing to chase. Loners meander; those with company hold a course that hardly bends.
-            if (K.company) this.course += Math.sin(ocean.time * 0.11 + this.course) * 0.02 * dt;
-            const way = K.company ? this.course : this.heading + Math.sin(ocean.time * 0.35 + this.swim * 0.05) * 0.6;
-            goX = Math.cos(way); goY = Math.sin(way);
+            // Nothing to chase: hold a course that hardly bends.
+            this.course += Math.sin(ocean.time * 0.11 + this.course) * 0.02 * dt;
+            goX = Math.cos(this.course); goY = Math.sin(this.course);
           }
-          calm = !!K.company;
+          calm = !school || !!K.company; // sharks close in on a school at full agility
         }
       }
       // Wherever it ends up pointing after a chase is its next course.
