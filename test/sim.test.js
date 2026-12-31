@@ -273,3 +273,180 @@ test('a blob of fish is a school from the start, and stays one', () => {
     assert.strictEqual(s.count, n + 50); // stops at capacity
   }
 });
+
+// --- Orcas -------------------------------------------------------------------
+
+test('orcas eat several fish at once, but never more than five', () => {
+  const s = new School(1500, 1000, 1500);
+  s.addBlob(1500, 750, 500);
+  for (let i = 0; i < 3; i++) s.addPredator('orca', 300 + i * 400, 200);
+  let meals = 0, eaten = 0, most = 0;
+  for (let k = 0; k < 60 * 60; k++) {
+    const before = s.predators.map(p => p.eaten);
+    s.step(1 / 60);
+    s.predators.forEach((p, i) => {
+      const n = p.eaten - before[i];
+      if (n) { meals++; eaten += n; most = Math.max(most, n); }
+    });
+  }
+  console.log(`orca bites: ${meals}, fish per bite ${(eaten / meals).toFixed(1)}, most ${most}`);
+  assert.ok(most > 1 && most <= 5);
+  assert.strictEqual(s.count, 1500 - eaten);
+});
+
+// One orca near one hammerhead, no fish. Returns whether the shark got eaten.
+function duel(hunger) {
+  const s = crowd(0, 0);
+  const shark = s.addPredator('hammerhead', 700, 500), orca = s.addPredator('orca', 500, 500, 0);
+  for (let k = 0; k < 60 * 60; k++) {
+    orca.hunger = hunger;
+    s.step(1 / 60);
+    if (shark.dead) {
+      assert.deepStrictEqual(s.predators, [orca]);
+      assert.strictEqual(orca.predatorsEaten, 1);
+      assert.ok(orca.hunger < hunger);
+      return true;
+    }
+  }
+  return false;
+}
+
+test('an orca eats hammerheads only when very hungry', () => {
+  let kills = 0;
+  for (let r = 0; r < 20; r++) {
+    assert.ok(!duel(0.6));
+    if (duel(0.9)) kills++;
+  }
+  console.log('hammerheads caught by a very hungry orca within a minute:', kills, '/ 20');
+  assert.ok(kills >= 5);
+});
+
+test('starving hammerheads never eat orcas, and starving orcas never eat each other', () => {
+  for (const other of ['hammerhead', 'orca']) {
+    const s = crowd(0, 0);
+    for (let i = 0; i < 4; i++) s.addPredator(i < 2 ? 'orca' : other, 700 + i * 30, 500);
+    for (let k = 0; k < 60 * 60; k++) {
+      // With hammerheads around, the orcas are kept from getting hungry enough to eat them.
+      s.predators.forEach((p, i) => { p.hunger = other === 'hammerhead' && i < 2 ? 0.5 : 1; });
+      s.step(1 / 60);
+    }
+    assert.strictEqual(s.predators.length, 4);
+  }
+});
+
+// --- Pods --------------------------------------------------------------------
+
+// A settled school with orcas near it, `spread` apart from each other.
+function podScene(fish, orcas, spread) {
+  const s = new School(4096, 2560, fish);
+  s.addBlob(fish, 2000, 1280);
+  for (let i = 0; i < 300; i++) s.step(1 / 60);
+  const { cx, cy } = s.schools[0];
+  for (let i = 0; i < orcas; i++) s.addPredator('orca', cx + 400, cy + (i - (orcas - 1) / 2) * spread);
+  return s;
+}
+
+test('orcas team up only when close together, and hammerheads never do', () => {
+  const close = podScene(400, 3, 150), far = podScene(400, 2, 900), sharks = podScene(400, 0, 0);
+  for (let i = 0; i < 3; i++) sharks.addPredator('hammerhead', 1900 + i * 100, 1000);
+  for (const s of [close, far, sharks]) s.step(1 / 60);
+  assert.strictEqual(close.pods.length, 1);
+  assert.strictEqual(close.pods[0].members.length, 3);
+  assert.strictEqual(far.pods.length, 0);
+  assert.strictEqual(sharks.pods.length, 0);
+});
+
+test('a pod packs the school into a ball, takes turns, and parts once fed', () => {
+  const runs = 4;
+  let ate = 0, allFed = 0, parted = 0;
+  for (let r = 0; r < runs; r++) {
+    const s = podScene(500, 3, 150), start = s.count;
+    let balled = false, over = false;
+    for (let k = 0; k < 60 * 75 && !over; k++) {
+      const before = s.predators.map(p => p.eaten), pod = s.pods[0];
+      // Only the one whose turn it is may eat.
+      const turn = pod && pod.charger;
+      s.step(1 / 60);
+      s.predators.forEach((p, i) => {
+        if (p.eaten > before[i] && pod && pod.members.includes(p)) assert.ok(p === turn || p === pod.charger);
+      });
+      if (pod && pod.grip === 1 && pod.radius < pod.tight * 1.6) balled = true;
+      over = k > 600 && !s.pods.length;
+    }
+    assert.ok(balled);
+    const eaten = s.predators.map(p => p.eaten);
+    assert.strictEqual(s.count, start - eaten.reduce((a, b) => a + b, 0));
+    if (eaten.every(n => n > 0)) allFed++;
+    if (over) { parted++; assert.ok(s.predators.every(p => !p.pod)); }
+    ate += eaten.reduce((a, b) => a + b, 0) / runs;
+  }
+  console.log(`pods where all three ate: ${allFed}/${runs}, parted once fed: ${parted}/${runs}, fish eaten per pod: ${ate.toFixed(0)}`);
+  assert.ok(allFed >= 3 && parted >= 2);
+});
+
+test('a pod carries on when a member is gone, and clearing the ocean ends it', () => {
+  const s = podScene(400, 3, 150);
+  for (let i = 0; i < 600; i++) s.step(1 / 60);
+  s.predators[0].dead = true;
+  for (let i = 0; i < 60; i++) s.step(1 / 60);
+  assert.strictEqual(s.predators.length, 2);
+  for (const pod of s.pods) assert.ok(pod.members.every(m => s.predators.includes(m)));
+  s.clear();
+  s.step(1 / 60);
+  assert.ok(!s.pods.length && !s.predators.length);
+});
+
+test('orcas that find each other swim together, and say what they are doing', () => {
+  const s = new School(4096, 2560, 500);
+  const [a, b] = [s.addPredator('orca', 1000, 1200, 0), s.addPredator('orca', 1800, 1200, 2)];
+  const shark = s.addPredator('hammerhead', 3500, 300);
+  const apart = () => Math.hypot(s.across(a.x - b.x), s.down(a.y - b.y));
+  s.step(1 / 60);
+  assert.strictEqual(a.doing, 'Swimming alone');
+  for (let k = 0; k < 60 * 40; k++) {
+    a.hunger = b.hunger = 0.5; // not hungry enough to bother the shark
+    s.step(1 / 60);
+    if (k > 60 * 30) {
+      assert.ok(apart() < 300, `${apart()} apart`);
+      // Hungry, but there is nothing to hunt.
+      assert.strictEqual(a.doing, 'Herding, leading 1 other');
+      assert.strictEqual(b.doing, 'Herding with 1 other');
+    }
+  }
+  const heading = Math.cos(a.heading - b.heading);
+  assert.ok(heading > 0.7, `headings agree ${heading}`);
+  s.addBlob(500, a.x + 500, a.y);
+  for (let k = 0; k < 30; k++) s.step(1 / 60);
+  assert.strictEqual(a.doing, 'Hunting with 1 other');
+  assert.strictEqual(shark.doing, '');
+});
+
+test('orcas follow one leader, and swim nearly straight when there is nothing to chase', () => {
+  const s = new School(4096, 2560, 1);
+  const pod = [0, 1, 2, 3].map(i => s.addPredator('orca', 1500 + i * 220, 1200 + i * 90));
+  const [leader, ...followers] = pod;
+  for (let k = 0; k < 60 * 30; k++) s.step(1 / 60); // settle in
+  let x = 0, y = 0, length = 0;
+  for (let k = 0; k < 60 * 10; k++) {
+    const px = leader.x, py = leader.y;
+    s.step(1 / 60);
+    const dx = s.across(leader.x - px), dy = s.down(leader.y - py);
+    x += dx; y += dy; length += Math.hypot(dx, dy);
+  }
+  assert.ok(Math.hypot(x, y) > length * 0.95, 'the leader holds her course');
+  assert.strictEqual(leader.leader, null);
+  // Turn the leader around: the others have to come along.
+  leader.course += 2;
+  for (let k = 0; k < 60 * 30; k++) s.step(1 / 60);
+  for (const f of followers) {
+    assert.strictEqual(f.leader, leader);
+    assert.ok(Math.cos(f.heading - leader.heading) > 0.9);
+    const ahead = s.across(f.x - leader.x) * Math.cos(leader.heading) + s.down(f.y - leader.y) * Math.sin(leader.heading);
+    assert.ok(ahead < 0, 'followers stay behind her');
+  }
+  // Without her, the next oldest takes over.
+  leader.dead = true;
+  for (let k = 0; k < 3; k++) s.step(1 / 60);
+  assert.strictEqual(followers[0].leader, null);
+  assert.ok(followers.slice(1).every(f => f.leader === followers[0]));
+});

@@ -133,12 +133,15 @@
     if (!selected) return;
     const p = selected, at = onScreen(p), gap = predatorPixels(p, view) / 2 + 14;
     $('kind').textContent = p.kind.name;
+    $('doing').textContent = p.doing;
     for (const level of ['energy', 'hunger']) {
       const percent = Math.round(p[level] * 100);
       $(level).value = percent;
       $(level + 'Text').textContent = percent + '%';
     }
     $('eaten').textContent = p.eaten.toLocaleString('en-US');
+    $('sharksRow').hidden = !p.kind.eats.length;
+    $('sharksEaten').textContent = p.predatorsEaten;
     const w = card.offsetWidth, h = card.offsetHeight, floor = $('bar').offsetTop;
     let x = at.x + gap, y = at.y - h / 2; // right of it, else left, else below, else above
     if (x + w > view.width - 8) x = at.x - gap - w;
@@ -153,11 +156,12 @@
   // --- Controls -------------------------------------------------------------
   let paused = false;
   const addButtons = [...document.querySelectorAll('[data-add]')];
-  let shownFish = -1;
+  let shownFish = -1, shownPredators = -1;
   function showCount() {
     shownFish = school.count;
-    const sharks = school.predators.length;
-    $('predators').textContent = sharks + (sharks === 1 ? ' shark' : ' sharks');
+    shownPredators = school.predators.length;
+    const orcas = school.predators.filter(p => p.species === 'orca').length, sharks = shownPredators - orcas;
+    $('predators').textContent = `${sharks} ${sharks === 1 ? 'shark' : 'sharks'}, ${orcas} ${orcas === 1 ? 'orca' : 'orcas'}`;
     $('count').textContent = school.count.toLocaleString('en-US');
     $('hint').classList.toggle('gone', school.count + school.predators.length > 0);
     for (const b of addButtons) b.disabled = school.count >= MAX_FISH;
@@ -195,7 +199,8 @@
         else if (cost < SIM_BUDGET_MS * 0.5 && school.groups > 1) { school.groups--; sinceAdjust = 0; }
       }
     }
-    if (school.count !== shownFish) showCount(); // some were eaten
+    if (school.count !== shownFish || school.predators.length !== shownPredators) showCount(); // some were eaten
+    if (selected && selected.dead) selected = null;
     draw(school, view);
     showCard();
     frames++;

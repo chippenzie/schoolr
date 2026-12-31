@@ -16,7 +16,7 @@
     display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
     padding: 8px 8px 8px 14px; border-radius: 10px; background: #062430d9;
   }
-  #stats { font-variant-numeric: tabular-nums; width: 236px; white-space: nowrap; } /* fixed, so buttons never shift */
+  #stats { font-variant-numeric: tabular-nums; width: 290px; white-space: nowrap; } /* fixed, so buttons never shift */
   #count { font-weight: 650; font-size: 15px; }
   #fps { color: #a3c4c6; margin-left: 8px; display: inline-block; min-width: 46px; }
   button {
@@ -38,6 +38,9 @@
     background: #062430e6; cursor: pointer; user-select: none; font-variant-numeric: tabular-nums;
   }
   #card[hidden] { display: none; }
+  #card div[hidden] { display: none; }
+  #card #doing { margin: -6px 0 6px; color: #a3c4c6; }
+  #card #doing:empty { display: none; }
   #card strong { display: block; font-size: 14px; margin-bottom: 6px; }
   #card div { display: flex; justify-content: space-between; margin-top: 4px; }
   #card progress { display: block; width: 100%; height: 6px; margin-top: 3px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: #1a4d5c; }
@@ -63,6 +66,7 @@
     <span class="toggle">
       <label><input type="radio" name="adds" value="fish" checked>Fish</label>
       <label><input type="radio" name="adds" value="hammerhead">Hammerhead</label>
+      <label><input type="radio" name="adds" value="orca">Orca</label>
     </span>
   </span>
   <span class="group"><span>Add fish</span>
@@ -79,13 +83,16 @@
 </div>
 <div id="card" hidden>
   <strong id="kind"></strong>
+  <div id="doing"></div>
   <div><span>Energy</span><span id="energyText"></span></div>
   <progress id="energy" max="100" aria-label="Energy"></progress>
   <div><span>Hunger</span><span id="hungerText"></span></div>
   <progress id="hunger" max="100" aria-label="Hunger"></progress>
   <div><span>Fish eaten</span><span id="eaten"></span></div>
+  <div id="sharksRow"><span>Sharks eaten</span><span id="sharksEaten"></span></div>
 </div>
 <script src="predator.js"></script>
+<script src="pod.js"></script>
 <script src="sim.js"></script>
 <script src="render.js"></script>
 <script src="main.js"></script>

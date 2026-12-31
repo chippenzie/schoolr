@@ -10,6 +10,8 @@
 
   const Predator = typeof module !== 'undefined' ? require('./predator.js').Predator : root.Predator;
 
+  const { updatePods } = typeof module !== 'undefined' ? require('./pod.js') : root;
+
   const TUNING = {
     cruise: 85,       // preferred speed, world units per second
     separation: 500,  // push away from fish closer than `space`
@@ -44,6 +46,10 @@
     fleeAccel: 3,     // frightened fish turn this many times harder
     fleeRest: 0.5,    // how rested a fish must be to burst away; tired ones get caught
     fleeTired: 1.25,  // speed when too tired to burst
+    squeeze: 400,     // how hard a herded school packs together
+    pinned: 3,        // how firmly the ring stops the ball as a whole from swimming off
+    hemmed: 0.85,     // share of the urge to flee outward that herded fish give up
+    fleeHerded: 1.7,  // their top speed, with no open water to run into
   };
   const SIGHT = 42;   // how far a fish can see; also the grid cell size
   const SAMPLE = 12;  // most neighbours examined per cell
@@ -66,6 +72,8 @@
       this.capacity = capacity;
       this.count = 0;
       this.predators = [];
+      this.pods = [];
+      this.schools = []; // the sizeable ones, refreshed every few steps
       this.cellSize = SIGHT;
       this.time = 0;
       this.tick = 0;
@@ -124,10 +132,23 @@
       return p;
     }
 
-    clear() { this.count = 0; this.predators.length = 0; }
+    clear() { this.count = 0; this.predators.length = 0; this.pods.length = 0; this.schools.length = 0; }
 
     wrapX(x) { return wrap(x, this.width); }
     wrapY(y) { return wrap(y, this.height); }
+    // Calls back with every fish within `range` of a point.
+    eachFish(px, py, range, visit) {
+      const { x, y, cellStart, cols, rows } = this, reach = Math.ceil(range / SIGHT);
+      const cx = Math.floor(px / SIGHT), cy = Math.floor(py / SIGHT);
+      for (let gy = cy - reach; gy <= cy + reach; gy++) for (let gx = cx - reach; gx <= cx + reach; gx++) {
+        const c = ((gy % rows) + rows) % rows * cols + ((gx % cols) + cols) % cols;
+        for (let i = cellStart[c]; i < cellStart[c + 1]; i++) {
+          const dx = this.across(x[i] - px), dy = this.down(y[i] - py), d2 = dx * dx + dy * dy;
+          if (d2 <= range * range) visit(i, dx, dy, d2);
+        }
+      }
+    }
+
     // Shortest way between two points, given their difference: it may be across the wrap.
     across(dx) { return dx - this.width * Math.round(dx / this.width); }
     down(dy) { return dy - this.height * Math.round(dy / this.height); }
@@ -149,10 +170,11 @@
     // Moves the predators. Returns the fish they caught.
     hunt(dt) {
       const eaten = [];
+      updatePods(this, dt);
       for (const p of this.predators) {
-        const i = p.step(this, dt, eaten);
-        if (i >= 0) eaten.push(i);
+        if (!p.dead) eaten.push(...p.step(this, dt, eaten));
       }
+      if (this.predators.some(p => p.dead)) this.predators = this.predators.filter(p => !p.dead);
       return eaten;
     }
 
@@ -234,7 +256,7 @@
         schools.push({ n, cx, cy, radius: Math.sqrt(2 * Math.max(0, sq / n - cx * cx - cy * cy)), dx: 0, dy: 0 });
       }
 
-      const big = schools.filter(s => s.n >= SCHOOL_MIN);
+      const big = this.schools = schools.filter(s => s.n >= SCHOOL_MIN);
       for (const a of big) {
         let nearest = lureRange;
         for (const b of big) {
@@ -333,18 +355,31 @@
         const u = (cx / cols) * TAU, v = (cy / rows) * TAU;
         const flow = 2.2 * Math.sin(u + time * 0.05) + 2.0 * Math.sin(v - time * 0.04)
           + 1.3 * Math.sin(2 * u - v + time * 0.07) + time * 0.02;
-        const fx = Math.cos(flow), fy = Math.sin(flow);
+        let fx = Math.cos(flow), fy = Math.sin(flow);
         // Lively and lazy patches of ocean drift about, so whole schools change pace together.
-        const mood = 0.25 * Math.sin(2 * u + v + time * 0.21) * Math.sin(u - 2 * v - time * 0.17);
+        let mood = 0.25 * Math.sin(2 * u + v + time * 0.21) * Math.sin(u - 2 * v - time * 0.17);
         // Shared heading: where the wider area is going. When schools meet head-on that
         // averages out to nothing, and the current, which both feel, breaks the tie.
         this.senseArea(cx, cy, area);
-        const lureX = this.lureX[c], lureY = this.lureY[c];
+        let lureX = this.lureX[c], lureY = this.lureY[c];
         const gather = T.gather * this.bond[c], follow = T.follow * this.bond[c];
+        const herd = this.herdAround(cx, cy);
+        if (herd) { // too busy with the hunters to look for other schools
+          const free = 1 - herd.grip;
+          lureX *= free; lureY *= free; mood *= free;
+          area[0] *= free; area[1] *= free;
+        }
         const pullX = area[0] * gather + lureX * T.lure, pullY = area[1] * gather + lureY * T.lure;
         let hx = area[2] / T.cruise + 0.3 * fx, hy = area[3] / T.cruise + 0.3 * fy;
         const hl = Math.sqrt(hx * hx + hy * hy) || 1;
         hx /= hl; hy /= hl;
+        if (herd) { // nowhere to go but round and round
+          const dx = this.across((cx + 0.5) * SIGHT - herd.x), dy = this.down((cy + 0.5) * SIGHT - herd.y);
+          const d = Math.sqrt(dx * dx + dy * dy) || 1, g = herd.grip * Math.min(1, d / SIGHT) * herd.spin;
+          const free = 1 - herd.grip;
+          hx = hx * free - dy / d * g; hy = hy * free + dx / d * g;
+          fx = fx * free - dy / d * g; fy = fy * free + dx / d * g;
+        }
         const threats = this.threatsNear(cx, cy);
         let schoolSize = -1, aimX = 0, aimY = 0; // looked up only if a fish here needs it
 
@@ -407,6 +442,14 @@
             fxi += (goalX - pvx) * align + (mx - pvx * along) * pull + sx * T.separation;
             fyi += (goalY - pvy) * align + (my - pvy * along) * pull + sy * T.separation;
           }
+          let outX = 0, outY = 0;
+          if (herd) { // press toward the middle, where it is safest
+            const dx = this.across(herd.x - px), dy = this.down(herd.y - py), d = Math.sqrt(dx * dx + dy * dy) || 1;
+            const press = T.squeeze * herd.grip * Math.max(0, Math.min(1, d / herd.tight - 0.5));
+            outX = -dx / d; outY = -dy / d;
+            fxi -= outX * press + herd.vx * T.pinned * herd.grip;
+            fyi -= outY * press + herd.vy * T.pinned * herd.grip;
+          }
           let reach = 1; // how much harder than usual this fish may push
           for (const p of threats) {
             // Distance to the body, not just its centre: it is a long animal.
@@ -421,11 +464,16 @@
             // Those in its path also dodge sideways, so the school splits around it.
             const dodge = along > 0 ? (side < 0 ? -0.7 : 0.7) : 0;
             const push = T.flee * (1.2 - d / scare);
-            fxi += (dx / d - hy * dodge) * push;
-            fyi += (dy / d + hx * dodge) * push;
+            let pushX = (dx / d - hy * dodge) * push, pushY = (dy / d + hx * dodge) * push;
+            if (herd) { // hemmed in: slip around the attacker, rather than break out
+              const out = (pushX * outX + pushY * outY) * herd.grip * T.hemmed;
+              if (out > 0) { pushX -= outX * out; pushY -= outY * out; }
+            }
+            fxi += pushX; fyi += pushY;
             reach = T.fleeAccel;
             if (p.bursting && energy[i] <= 1 && energy[i] >= T.fleeRest) energy[i] += 1;
             want = energy[i] > 1 ? T.burst : Math.max(want, T.fleeTired);
+            if (herd) want = Math.min(want, T.burst + (T.fleeHerded - T.burst) * herd.grip);
           }
           const a2 = fxi * fxi + fyi * fyi;
           // Slow fish push less water, so they turn more gently. Without this, crowds jitter.
@@ -435,6 +483,16 @@
           pace[i] = want;
         }
       }
+    }
+
+    // The pod herding the fish in this cell, if any.
+    herdAround(cx, cy) {
+      for (const pod of this.pods) {
+        const dx = this.across((cx + 0.5) * SIGHT - pod.x), dy = this.down((cy + 0.5) * SIGHT - pod.y);
+        const far = pod.radius + 80;
+        if (dx * dx + dy * dy < far * far) return pod;
+      }
+      return null;
     }
 
     // Predators close enough to frighten a fish in this cell.

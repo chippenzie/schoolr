@@ -40,18 +40,26 @@
     void main() { color = tint; }`;
 
   // Seen from above, nose at +x, 1 unit long. Each vertex is x, y, shade.
-  const HAMMERHEAD = hammerheadShape();
+  // Shade blends from `dark` to `light`. `wag` is how much it swims by bending side to side;
+  // whales beat up and down instead, which from above only shows as the tail shortening.
+  const LOOKS = {
+    hammerhead: { shape: hammerheadShape(), dark: [0.10, 0.17, 0.21], light: [0.64, 0.70, 0.70], wag: 1 },
+    orca: { shape: orcaShape(), dark: [0.015, 0.03, 0.05], light: [0.93, 0.96, 0.96], wag: 0.15 },
+  };
   const MIN_PREDATOR_PX = 34;
   const PREDATOR_VERTEX = `#version 300 es
     in vec3 shape;
     uniform vec2 at, dir, camera, world, viewport;
-    uniform float zoom, len, swim, bend;
+    uniform float zoom, len, swim, bend, wag;
+    uniform vec3 dark, light;
     out vec4 tint;
     void main() {
       // A wave runs down the body, growing toward the tail.
       float back = 0.5 - shape.x;
       vec2 p = shape.xy;
-      p.y += sin(swim + shape.x * 5.0) * (0.012 + 0.085 * back * back);
+      float beat = sin(swim + shape.x * 5.0) * back * back;
+      p.y += wag * (beat * 0.085 + sin(swim + shape.x * 5.0) * 0.012);
+      p.x += (1.0 - wag) * beat * 0.045;
       // In a turn the body curves along the path the head took.
       float behind = max(0.0, 0.42 - shape.x);
       p += vec2(bend * bend * behind / 6.0, bend / 2.0) * behind * behind;
@@ -62,7 +70,7 @@
       d -= other * world * mix(vec2(-1.0), vec2(1.0), step(0.0, d));
       vec2 px = d * zoom + mat2(dir, vec2(-dir.y, dir.x)) * p * len;
       gl_Position = vec4(px / viewport * vec2(2.0, -2.0), 0.0, 1.0);
-      tint = vec4(mix(vec3(0.10, 0.17, 0.21), vec3(0.64, 0.70, 0.70), shape.z), 1.0);
+      tint = vec4(mix(dark, light, shape.z), 1.0);
     }`;
 
   function hammerheadShape() {
@@ -99,6 +107,32 @@
     return new Float32Array(out);
   }
 
+  function orcaShape() {
+    const out = [];
+    const tri = (...points) => { for (const p of points) out.push(...p); };
+    const quad = (a, b, c, d) => { tri(a, b, c); tri(a, c, d); };
+    for (const m of [1, -1]) {
+      quad([0.24, 0.07 * m, 0.1], [0.14, 0.215 * m, 0.16], [0.07, 0.20 * m, 0.16], [0.12, 0.07 * m, 0.08]); // paddle
+      tri([-0.40, 0, 0.12], [-0.50, 0.155 * m, 0.2], [-0.455, 0, 0.1]); // flukes lie flat, so they show from above
+    }
+    // Body: black back, with a lighter edge so it stands out from dark water.
+    const body = [[0.50, 0.012], [0.47, 0.042], [0.41, 0.068], [0.32, 0.088], [0.2, 0.102], [0.06, 0.104], [-0.08, 0.09],
+      [-0.2, 0.066], [-0.31, 0.037], [-0.4, 0.018], [-0.45, 0.014]];
+    for (let i = 1; i < body.length; i++) {
+      const [xa, wa] = body[i - 1], [xb, wb] = body[i];
+      for (const m of [1, -1]) {
+        quad([xa, 0, 0.13], [xa, wa * 0.75 * m, 0.04], [xb, wb * 0.75 * m, 0.04], [xb, 0, 0.13]);
+        quad([xa, wa * 0.75 * m, 0.04], [xa, wa * m, 0.34], [xb, wb * m, 0.34], [xb, wb * 0.75 * m, 0.04]);
+      }
+    }
+    for (const m of [1, -1]) {
+      quad([0.385, 0.052 * m, 1], [0.35, 0.074 * m, 1], [0.275, 0.074 * m, 1], [0.31, 0.050 * m, 1]); // eye patch
+      quad([-0.02, 0.012 * m, 0.5], [-0.06, 0.062 * m, 0.42], [-0.13, 0.05 * m, 0.38], [-0.10, 0.006 * m, 0.5]); // saddle
+    }
+    tri([0.11, 0, 0.3], [-0.05, 0.014, 0], [-0.05, -0.014, 0]); // dorsal fin, edge on
+    return new Float32Array(out);
+  }
+
   function createProgram(gl, vertex, uniforms) {
     const program = gl.createProgram();
     for (const [type, src] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, FRAGMENT]]) {
@@ -120,7 +154,7 @@
     if (!gl) return null;
     const camera = ['camera', 'world', 'viewport', 'zoom', 'len'];
     const fish = createProgram(gl, VERTEX, [...camera, 'time']);
-    const shark = createProgram(gl, PREDATOR_VERTEX, [...camera, 'at', 'dir', 'swim', 'bend']);
+    const hunter = createProgram(gl, PREDATOR_VERTEX, [...camera, 'at', 'dir', 'swim', 'bend', 'wag', 'dark', 'light']);
 
     function attribute(program, name, size, data, usage, divisor) {
       const buffer = gl.createBuffer(), loc = gl.getAttribLocation(program, name);
@@ -135,9 +169,11 @@
     gl.bindVertexArray(fishArrays);
     attribute(fish.program, 'shape', 2, SHAPE, gl.STATIC_DRAW, 0);
     const buffers = FIELDS.map(f => attribute(fish.program, f, 1, capacity * 4, gl.DYNAMIC_DRAW, 1));
-    const sharkArrays = gl.createVertexArray();
-    gl.bindVertexArray(sharkArrays);
-    attribute(shark.program, 'shape', 3, HAMMERHEAD, gl.STATIC_DRAW, 0);
+    const hunterArrays = {};
+    for (const species in LOOKS) {
+      gl.bindVertexArray(hunterArrays[species] = gl.createVertexArray());
+      attribute(hunter.program, 'shape', 3, LOOKS[species].shape, gl.STATIC_DRAW, 0);
+    }
 
     function use({ program, uniform }, arrays, school, view) {
       gl.useProgram(program);
@@ -171,14 +207,19 @@
     }
 
     function drawPredators(school, view) {
-      use(shark, sharkArrays, school, view);
+      use(hunter, null, school, view);
       for (const p of school.predators) {
-        gl.uniform2f(shark.uniform.at, p.x, p.y);
-        gl.uniform2f(shark.uniform.dir, Math.cos(p.heading), Math.sin(p.heading));
-        gl.uniform1f(shark.uniform.len, predatorPixels(p, view));
-        gl.uniform1f(shark.uniform.swim, p.swim % TAU);
-        gl.uniform1f(shark.uniform.bend, p.bend);
-        gl.drawArraysInstanced(gl.TRIANGLES, 0, HAMMERHEAD.length / 3, 4);
+        const look = LOOKS[p.species];
+        gl.bindVertexArray(hunterArrays[p.species]);
+        gl.uniform3fv(hunter.uniform.dark, look.dark);
+        gl.uniform3fv(hunter.uniform.light, look.light);
+        gl.uniform1f(hunter.uniform.wag, look.wag);
+        gl.uniform2f(hunter.uniform.at, p.x, p.y);
+        gl.uniform2f(hunter.uniform.dir, Math.cos(p.heading), Math.sin(p.heading));
+        gl.uniform1f(hunter.uniform.len, predatorPixels(p, view));
+        gl.uniform1f(hunter.uniform.swim, p.swim % TAU);
+        gl.uniform1f(hunter.uniform.bend, p.bend);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, look.shape.length / 3, 4);
       }
     }
   }
