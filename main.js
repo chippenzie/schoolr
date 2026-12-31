@@ -74,6 +74,8 @@
   function press(x, y, id, hit) {
     if (hit) {
       selected = hit === selected ? null : hit;
+    } else if (selected) {
+      selected = null; // this click only closes the card
     } else if (adding() !== 'fish') {
       if (school.predators.length < MAX_PREDATORS) school.addPredator(adding(), toWorldX(x), toWorldY(y));
     } else {
@@ -155,7 +157,7 @@
     if (finger.hit || adding() !== 'fish' || finger.held < (finger.moved ? 0.08 : 0.3)) return;
     const at = fingers.get(finger.id);
     press(at.x, at.y, finger.id, null);
-    pour.held = 1;
+    if (pour) pour.held = 1;
     finger = null;
   }
 
@@ -175,7 +177,7 @@
   // --- Predator card: floats beside the selected one -------------------------
   const card = $('card');
   // On press, not click: the card moves with the shark and could slip out from under the cursor.
-  card.addEventListener('pointerdown', () => { selected = null; });
+  for (const el of [card, $('bar')]) el.addEventListener('pointerdown', () => { selected = null; });
   function showCard() {
     card.hidden = !selected;
     if (!selected) return;
